@@ -59,12 +59,14 @@ public final class PlayerSnapshot {
 	private final Map<EquipmentSlot, ItemStack> armor;
 	private final List<ItemStack> enderChest;
 	private final List<MobEffectInstance> effects;
+	/** Fall distance already accumulated when the Matrix was set — restored so a looped fall keeps it. */
+	private final double fallDistance;
 
 	private PlayerSnapshot(ResourceKey<Level> dimension, double x, double y, double z, float yaw,
 			float pitch, int radius, float health, int xpLevel, int xpTotal, float xpProgress,
 			int foodLevel, float saturation, List<ItemStack> inventory,
 			Map<EquipmentSlot, ItemStack> armor, List<ItemStack> enderChest,
-			List<MobEffectInstance> effects) {
+			List<MobEffectInstance> effects, double fallDistance) {
 		this.dimension = dimension;
 		this.x = x;
 		this.y = y;
@@ -82,6 +84,7 @@ public final class PlayerSnapshot {
 		this.armor = armor;
 		this.enderChest = enderChest;
 		this.effects = effects;
+		this.fallDistance = fallDistance;
 	}
 
 	/** Snapshot the player's full state at their current position. */
@@ -120,7 +123,8 @@ public final class PlayerSnapshot {
 				player.getHealth(),
 				player.experienceLevel, player.totalExperience, player.experienceProgress,
 				food.getFoodLevel(), food.getSaturationLevel(),
-				inventory, armor, enderChest, effects);
+				inventory, armor, enderChest, effects,
+				player.fallDistance);
 	}
 
 	/** Loop the player back to this Matrix, restoring their full state. */
@@ -169,6 +173,11 @@ public final class PlayerSnapshot {
 		// Reset every lingering action/physics/combat state (fire, eating, riding, momentum,
 		// absorption, stuck arrows, hurt/death timers, ...). After teleport + effects.
 		resetTransientState(player);
+
+		// Faithful time-loop: re-apply the fall distance you'd already built up when the Matrix was
+		// set (resetTransientState zeroed it). So if you set the Matrix 150 blocks into a 200-block
+		// drop, looping back still lands for the FULL 200 blocks — not just the 50 below the Matrix.
+		player.fallDistance = fallDistance;
 
 		// Push the restored state to the client. resetSentInfo() resends health/food, but in
 		// 26.1 it does NOT resend experience, so the XP packet is sent explicitly.
@@ -253,6 +262,7 @@ public final class PlayerSnapshot {
 			out.putFloat("xpProgress", xpProgress);
 			out.putInt("food", foodLevel);
 			out.putFloat("saturation", saturation);
+			out.putDouble("fallDistance", fallDistance);
 			out.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), inventory);
 			List<ItemStack> armorList = new ArrayList<>();
 			for (EquipmentSlot slot : ARMOR_SLOTS) {
@@ -283,6 +293,7 @@ public final class PlayerSnapshot {
 			float xpProgress = in.getFloatOr("xpProgress", 0);
 			int food = in.getIntOr("food", 20);
 			float saturation = in.getFloatOr("saturation", 5);
+			double fallDistance = in.getDoubleOr("fallDistance", 0);
 			List<ItemStack> inventory =
 					new ArrayList<>(in.read("inventory", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of()));
 			List<ItemStack> armorList =
@@ -296,7 +307,8 @@ public final class PlayerSnapshot {
 			List<MobEffectInstance> effects =
 					new ArrayList<>(in.read("effects", MobEffectInstance.CODEC.listOf()).orElse(List.of()));
 			return new PlayerSnapshot(dimension, x, y, z, yaw, pitch, radius, health,
-					xpLevel, xpTotal, xpProgress, food, saturation, inventory, armor, enderChest, effects);
+					xpLevel, xpTotal, xpProgress, food, saturation, inventory, armor, enderChest, effects,
+					fallDistance);
 		}
 	}
 }

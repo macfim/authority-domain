@@ -22,15 +22,17 @@ import net.minecraft.world.level.saveddata.SavedDataType;
  */
 public final class MatrixStore extends SavedData {
 
-	/** One player's serialized Matrix: the four snapshot tags + the owning player UUID. */
+	/** One player's serialized Matrix: the four snapshot tags + loop count + the owning player UUID. */
 	public record MatrixData(UUID owner, CompoundTag player, CompoundTag entities, CompoundTag world,
-			CompoundTag journal) {
+			CompoundTag journal, int loops) {
 		static final Codec<MatrixData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				UUIDUtil.STRING_CODEC.fieldOf("owner").forGetter(MatrixData::owner),
 				CompoundTag.CODEC.fieldOf("player").forGetter(MatrixData::player),
 				CompoundTag.CODEC.fieldOf("entities").forGetter(MatrixData::entities),
 				CompoundTag.CODEC.fieldOf("world").forGetter(MatrixData::world),
-				CompoundTag.CODEC.fieldOf("journal").forGetter(MatrixData::journal))
+				CompoundTag.CODEC.fieldOf("journal").forGetter(MatrixData::journal),
+				// optionalFieldOf keeps older saves (written before loops existed) loadable.
+				Codec.INT.optionalFieldOf("loops", 0).forGetter(MatrixData::loops))
 				.apply(instance, MatrixData::new));
 	}
 

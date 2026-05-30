@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 
 import net.minecraft.server.level.ServerPlayer;
 
@@ -65,6 +66,10 @@ public class AuthorityDomain implements ModInitializer {
 			MatrixStore store = server.overworld().getDataStorage().computeIfAbsent(MatrixStore.TYPE);
 			SNAPSHOTS.bindStore(store, server.registryAccess());
 		});
+		// On join (single-player), adopt an orphaned saved Matrix for the current player, so it
+		// survives a FULL game restart even if the player's UUID changed between launches.
+		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+				SNAPSHOTS.onPlayerJoin(server, handler.player));
 		ServerLifecycleEvents.SERVER_STOPPING.register(server ->
 				SNAPSHOTS.flush(server.registryAccess()));
 	}

@@ -42,6 +42,8 @@ public final class SnapshotManager {
 	private final Map<UUID, PlayerSnapshot> snapshots = new HashMap<>();
 	private final Map<UUID, EntitySnapshot> entities = new HashMap<>();
 	private final Map<UUID, WorldStateSnapshot> worldState = new HashMap<>();
+	/** How many times each Matrix has looped back (deaths returned), shown so you needn't count. */
+	private final Map<UUID, Integer> loops = new HashMap<>();
 	/** Players whose death was vetoed this tick; their loop restore runs at end-of-tick. */
 	private final Set<UUID> pendingLoop = new HashSet<>();
 
@@ -56,6 +58,7 @@ public final class SnapshotManager {
 		snapshots.put(id, PlayerSnapshot.capture(player, radius));
 		entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius)));
 		worldState.put(id, WorldStateSnapshot.capture(level));
+		loops.put(id, 0); // a fresh anchor starts a fresh loop count
 		// Begin journaling every block change in this dimension until the loop or /matrix clear.
 		BlockJournal.arm(level.dimension());
 		flush(level.registryAccess());
@@ -66,6 +69,7 @@ public final class SnapshotManager {
 		snapshots.remove(id);
 		entities.remove(id);
 		worldState.remove(id);
+		loops.remove(id);
 		pendingLoop.remove(id);
 		BlockJournal.disarm();
 		flush(player.level().registryAccess());
@@ -173,6 +177,11 @@ public final class SnapshotManager {
 			world.restore(level);
 		}
 		snap.restore(player);
+
+		// Tally this return and tell the player, so they don't have to count loops in their head.
+		int count = loops.merge(id, 1, Integer::sum);
+		player.sendSystemMessage(Component.literal(
+				"§5⟳ §dReturn by Death §7— loop §f#" + count + " §7at this Matrix."));
 	}
 
 	public String status(ServerPlayer player) {
@@ -180,9 +189,61 @@ public final class SnapshotManager {
 		if (snap == null) {
 			return "§7No Matrix set. Use §f/matrix set§7 to anchor your Domain.";
 		}
+		int looped = loops.getOrDefault(player.getUUID(), 0);
 		return String.format(
-				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d.",
-				snap.x, snap.y, snap.z, snap.dimension.identifier(), snap.radius);
+				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d. §f%d§7 loop%s so far.",
+				snap.x, snap.y, snap.z, snap.dimension.identifier(), snap.radius,
+				looped, looped == 1 ? "" : "s");
+	}
+
+	/**
+	 * Single-player robustness for "the Matrix should stay even if I quit the game and come back."
+	 *
+	 * <p>The Matrix is saved in the <em>world's</em> data, but it is keyed by the player's UUID — and
+	 * a UUID is not guaranteed stable across a full game restart. The dev client logs in as a random
+	 * {@code Player###} each launch, and an offline/renamed account changes too; either way the saved
+	 * Matrix would be "orphaned" (its owner no longer matches anyone who logs in). Within one game
+	 * session the in-memory maps survive, which is why Save&amp;Quit→re-enter worked but a full
+	 * restart did not.
+	 *
+	 * <p>Single-player has exactly one human, so on join we adopt any orphaned saved Matrix for the
+	 * connecting player — making the Matrix effectively belong to the world, as it should.
+	 */
+	public void onPlayerJoin(MinecraftServer server, ServerPlayer player) {
+		UUID id = player.getUUID();
+		if (snapshots.containsKey(id) || snapshots.isEmpty()) {
+			return; // already this player's, or nothing saved to adopt
+		}
+		if (!server.isSingleplayer() || server.isPublished()) {
+			return; // only auto-adopt in true single-player (never steal a Matrix on a LAN/multiplayer world)
+		}
+		UUID orphan = snapshots.keySet().iterator().next();
+		rekey(orphan, id);
+		AuthorityDomain.LOGGER.info(
+				"[Authority: Domain] Re-bound a saved Matrix to the current player (UUID changed across relaunch): {} -> {}.",
+				orphan, id);
+		flush(server.registryAccess());
+	}
+
+	/** Move every per-player Matrix entry from one UUID to another (used when adopting an orphan). */
+	private void rekey(UUID from, UUID to) {
+		if (from.equals(to)) {
+			return;
+		}
+		moveEntry(snapshots, from, to);
+		moveEntry(entities, from, to);
+		moveEntry(worldState, from, to);
+		moveEntry(loops, from, to);
+		if (pendingLoop.remove(from)) {
+			pendingLoop.add(to);
+		}
+	}
+
+	private static <V> void moveEntry(Map<UUID, V> map, UUID from, UUID to) {
+		V value = map.remove(from);
+		if (value != null) {
+			map.put(to, value);
+		}
 	}
 
 	// ---- persistence ----------------------------------------------------------------------
@@ -196,6 +257,7 @@ public final class SnapshotManager {
 				snapshots.put(id, PlayerSnapshot.fromTag(provider, md.player()));
 				entities.put(id, EntitySnapshot.fromTag(provider, md.entities()));
 				worldState.put(id, WorldStateSnapshot.fromTag(provider, md.world()));
+				loops.put(id, md.loops());
 				BlockJournal.loadFrom(provider, md.journal());
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error(
@@ -220,7 +282,8 @@ public final class SnapshotManager {
 					e.getValue().toTag(provider),
 					ent != null ? ent.toTag(provider) : new CompoundTag(),
 					world != null ? world.toTag(provider) : new CompoundTag(),
-					journalTag));
+					journalTag,
+					loops.getOrDefault(id, 0)));
 		}
 		store.set(list);
 	}

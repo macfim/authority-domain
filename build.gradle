@@ -12,6 +12,18 @@ dependencies {
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
+loom {
+	runs {
+		// Pin the dev client to a fixed username. Without this, the dev launcher logs in as a random
+		// "Player###" each run, giving a DIFFERENT offline UUID every cold start — which orphaned the
+		// UUID-keyed Matrix and made persistence look broken across full restarts. A stable name keeps
+		// the dev save clean and mirrors how a real (stable-UUID) account behaves.
+		client {
+			programArgs '--username', 'Dev'
+		}
+	}
+}
+
 processResources {
 	def version = project.version
 	inputs.property "version", version

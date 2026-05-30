@@ -59,9 +59,24 @@ public final class SnapshotManager {
 		entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius)));
 		worldState.put(id, WorldStateSnapshot.capture(level));
 		loops.put(id, 0); // a fresh anchor starts a fresh loop count
+		// Single-player has one Matrix; drop any stale entries left by old (different-UUID) sessions.
+		MinecraftServer server = level.getServer();
+		if (server != null && server.isSingleplayer() && !server.isPublished()) {
+			retainOnly(id);
+		}
 		// Begin journaling every block change in this dimension until the loop or /matrix clear.
 		BlockJournal.arm(level.dimension());
 		flush(level.registryAccess());
+	}
+
+	/** Single-player: collapse all per-player maps down to just this one Matrix. */
+	private void retainOnly(UUID keep) {
+		Set<UUID> only = Set.of(keep);
+		snapshots.keySet().retainAll(only);
+		entities.keySet().retainAll(only);
+		worldState.keySet().retainAll(only);
+		loops.keySet().retainAll(only);
+		pendingLoop.retainAll(only);
 	}
 
 	public void clear(ServerPlayer player) {
@@ -178,10 +193,8 @@ public final class SnapshotManager {
 		}
 		snap.restore(player);
 
-		// Tally this return and tell the player, so they don't have to count loops in their head.
-		int count = loops.merge(id, 1, Integer::sum);
-		player.sendSystemMessage(Component.literal(
-				"§5⟳ §dReturn by Death §7— loop §f#" + count + " §7at this Matrix."));
+		// Quietly tally this return — no popup. The count is shown only on demand via /matrix status.
+		loops.merge(id, 1, Integer::sum);
 	}
 
 	public String status(ServerPlayer player) {

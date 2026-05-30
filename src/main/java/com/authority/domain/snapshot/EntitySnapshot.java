@@ -8,8 +8,11 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
@@ -50,6 +53,12 @@ public final class EntitySnapshot {
 			this.stackUuids = stackUuids;
 		}
 	}
+
+	/** Codec for one saved root stack: its full NBT plus every UUID in the stack. */
+	private static final Codec<SavedEntity> ENTRY_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+			CompoundTag.CODEC.fieldOf("tag").forGetter(s -> s.tag),
+			UUIDUtil.CODEC.listOf().fieldOf("uuids").forGetter(s -> s.stackUuids))
+			.apply(instance, SavedEntity::new));
 
 	private final List<SavedEntity> saved;
 	/** Flat union of every UUID across every saved stack (for fast collision clearing on restore). */
@@ -142,6 +151,31 @@ public final class EntitySnapshot {
 					root.discard();
 				}
 			}
+		}
+	}
+
+	// ---- persistence ----------------------------------------------------------------------
+
+	public CompoundTag toTag(HolderLookup.Provider provider) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
+			out.store("entities", ENTRY_CODEC.listOf(), saved);
+			return out.buildResult();
+		}
+	}
+
+	public static EntitySnapshot fromTag(HolderLookup.Provider provider, CompoundTag tag) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			ValueInput in = TagValueInput.create(reporter, provider, tag);
+			List<SavedEntity> saved =
+					new ArrayList<>(in.read("entities", ENTRY_CODEC.listOf()).orElse(List.of()));
+			Set<UUID> allSavedUuids = new HashSet<>();
+			for (SavedEntity entry : saved) {
+				allSavedUuids.addAll(entry.stackUuids);
+			}
+			return new EntitySnapshot(saved, allSavedUuids);
 		}
 	}
 }

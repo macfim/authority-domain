@@ -1,11 +1,19 @@
 package com.authority.domain.world;
 
+import com.authority.domain.AuthorityDomain;
+
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.clock.WorldClock;
 import net.minecraft.world.clock.WorldClocks;
 import net.minecraft.world.level.saveddata.WeatherData;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueInput;
 
 /**
  * Captures the world's day-time (the 26.1 {@code ServerClockManager} tick counter) and weather at
@@ -58,5 +66,35 @@ public final class WorldStateSnapshot {
 		weather.setThunderTime(thunderTime);
 		weather.setClearWeatherTime(clearWeatherTime);
 		weather.setDirty();
+	}
+
+	// ---- persistence ----------------------------------------------------------------------
+
+	public CompoundTag toTag(HolderLookup.Provider provider) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
+			out.putLong("clockTicks", clockTicks);
+			out.putBoolean("raining", raining);
+			out.putInt("rainTime", rainTime);
+			out.putBoolean("thundering", thundering);
+			out.putInt("thunderTime", thunderTime);
+			out.putInt("clearWeatherTime", clearWeatherTime);
+			return out.buildResult();
+		}
+	}
+
+	public static WorldStateSnapshot fromTag(HolderLookup.Provider provider, CompoundTag tag) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			ValueInput in = TagValueInput.create(reporter, provider, tag);
+			return new WorldStateSnapshot(
+					in.getLongOr("clockTicks", 0L),
+					in.getBooleanOr("raining", false),
+					in.getIntOr("rainTime", 0),
+					in.getBooleanOr("thundering", false),
+					in.getIntOr("thunderTime", 0),
+					in.getIntOr("clearWeatherTime", 0));
+		}
 	}
 }

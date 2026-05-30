@@ -1,11 +1,13 @@
 package com.authority.domain;
 
 import com.authority.domain.command.MatrixCommand;
+import com.authority.domain.persist.MatrixStore;
 import com.authority.domain.snapshot.SnapshotManager;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -55,6 +57,15 @@ public class AuthorityDomain implements ModInitializer {
 					SNAPSHOTS.tickBoundary(player);
 				}
 			}
+			SNAPSHOTS.tickPersistence(server);
 		});
+
+		// Persistence: load any saved Matrix on world start, flush on stop so it survives relog.
+		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+			MatrixStore store = server.overworld().getDataStorage().computeIfAbsent(MatrixStore.TYPE);
+			SNAPSHOTS.bindStore(store, server.registryAccess());
+		});
+		ServerLifecycleEvents.SERVER_STOPPING.register(server ->
+				SNAPSHOTS.flush(server.registryAccess()));
 	}
 }

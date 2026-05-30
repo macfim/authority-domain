@@ -1,16 +1,23 @@
 package com.authority.domain.snapshot;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import com.authority.domain.AuthorityDomain;
 import com.authority.domain.journal.BlockJournal;
+import com.authority.domain.persist.MatrixStore;
 import com.authority.domain.world.WorldStateSnapshot;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.AABB;
@@ -35,6 +42,10 @@ public final class SnapshotManager {
 	/** Players whose death was vetoed this tick; their loop restore runs at end-of-tick. */
 	private final Set<UUID> pendingLoop = new HashSet<>();
 
+	/** Disk-backed persistence, bound on server start; null until then. */
+	private MatrixStore store;
+	private int flushTicks;
+
 	/** Anchor the Matrix: snapshot the player + entities + time/weather, and ARM the block journal. */
 	public void capture(ServerPlayer player) {
 		UUID id = player.getUUID();
@@ -44,6 +55,7 @@ public final class SnapshotManager {
 		worldState.put(id, WorldStateSnapshot.capture(level));
 		// Begin journaling every block change in this dimension until the loop or /matrix clear.
 		BlockJournal.arm(level.dimension());
+		flush(level.registryAccess());
 	}
 
 	public void clear(ServerPlayer player) {
@@ -53,6 +65,7 @@ public final class SnapshotManager {
 		worldState.remove(id);
 		pendingLoop.remove(id);
 		BlockJournal.disarm();
+		flush(player.level().registryAccess());
 	}
 
 	/** Mark that this player's loop is scheduled to run at end-of-tick (the death was vetoed). */
@@ -158,5 +171,56 @@ public final class SnapshotManager {
 		return String.format(
 				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d.",
 				snap.x, snap.y, snap.z, snap.dimension.identifier(), snap.radius);
+	}
+
+	// ---- persistence ----------------------------------------------------------------------
+
+	/** Bind the disk store on server start and repopulate any saved Matrix. */
+	public void bindStore(MatrixStore store, HolderLookup.Provider provider) {
+		this.store = store;
+		for (MatrixStore.MatrixData md : store.matrices()) {
+			try {
+				UUID id = md.owner();
+				snapshots.put(id, PlayerSnapshot.fromTag(provider, md.player()));
+				entities.put(id, EntitySnapshot.fromTag(provider, md.entities()));
+				worldState.put(id, WorldStateSnapshot.fromTag(provider, md.world()));
+				BlockJournal.loadFrom(provider, md.journal());
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error(
+						"[Authority: Domain] Could not load a saved Matrix (incompatible data?); dropping it.", ex);
+			}
+		}
+	}
+
+	/** Serialize the current Matrix state into the store; Minecraft persists it on save/quit. */
+	public void flush(HolderLookup.Provider provider) {
+		if (store == null) {
+			return;
+		}
+		List<MatrixStore.MatrixData> list = new ArrayList<>();
+		CompoundTag journalTag = BlockJournal.toTag(provider);
+		for (Map.Entry<UUID, PlayerSnapshot> e : snapshots.entrySet()) {
+			UUID id = e.getKey();
+			EntitySnapshot ent = entities.get(id);
+			WorldStateSnapshot world = worldState.get(id);
+			list.add(new MatrixStore.MatrixData(
+					id,
+					e.getValue().toTag(provider),
+					ent != null ? ent.toTag(provider) : new CompoundTag(),
+					world != null ? world.toTag(provider) : new CompoundTag(),
+					journalTag));
+		}
+		store.set(list);
+	}
+
+	/** Periodic flush (~every 30s while a Matrix is active) for crash/quit safety. */
+	public void tickPersistence(MinecraftServer server) {
+		if (store == null || snapshots.isEmpty()) {
+			return;
+		}
+		if (++flushTicks >= 600) {
+			flushTicks = 0;
+			flush(server.registryAccess());
+		}
 	}
 }

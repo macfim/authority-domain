@@ -1,9 +1,14 @@
 package com.authority.domain.journal;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.authority.domain.AuthorityDomain;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -16,6 +21,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueInput;
 
 /**
  * The "time travel" change journal for blocks. While a Matrix is active, the first time any
@@ -38,6 +45,15 @@ public final class BlockJournal {
 
 	/** One journaled position: the state to revert to, and its block-entity NBT (or null). */
 	public record Entry(BlockState original, CompoundTag blockEntityNbt) {
+	}
+
+	/** Persistence form of one journaled position. */
+	private record SavedBlock(BlockPos pos, BlockState state, Optional<CompoundTag> be) {
+		static final Codec<SavedBlock> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				BlockPos.CODEC.fieldOf("pos").forGetter(SavedBlock::pos),
+				BlockState.CODEC.fieldOf("state").forGetter(SavedBlock::state),
+				CompoundTag.CODEC.optionalFieldOf("be").forGetter(SavedBlock::be))
+				.apply(instance, SavedBlock::new));
 	}
 
 	private static final Map<BlockPos, Entry> JOURNAL = new HashMap<>();
@@ -142,5 +158,41 @@ public final class BlockJournal {
 		}
 		// Loop again from the same checkpoint: clear the log but stay armed.
 		JOURNAL.clear();
+	}
+
+	// ---- persistence ----------------------------------------------------------------------
+
+	/** Serialize the whole journal (entries + anchor dimension + armed flag) for SavedData. */
+	public static CompoundTag toTag(HolderLookup.Provider provider) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
+			out.putBoolean("active", active);
+			if (anchorDim != null) {
+				out.store("dim", Level.RESOURCE_KEY_CODEC, anchorDim);
+			}
+			List<SavedBlock> list = new ArrayList<>(JOURNAL.size());
+			for (Map.Entry<BlockPos, Entry> e : JOURNAL.entrySet()) {
+				list.add(new SavedBlock(e.getKey(), e.getValue().original(),
+						Optional.ofNullable(e.getValue().blockEntityNbt())));
+			}
+			out.store("blocks", SavedBlock.CODEC.listOf(), list);
+			return out.buildResult();
+		}
+	}
+
+	/** Repopulate the journal from a saved tag (on world load). */
+	public static void loadFrom(HolderLookup.Provider provider, CompoundTag tag) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			ValueInput in = TagValueInput.create(reporter, provider, tag);
+			JOURNAL.clear();
+			warnedCap = false;
+			active = in.getBooleanOr("active", false);
+			anchorDim = in.read("dim", Level.RESOURCE_KEY_CODEC).orElse(null);
+			for (SavedBlock sb : in.read("blocks", SavedBlock.CODEC.listOf()).orElse(List.of())) {
+				JOURNAL.put(sb.pos().immutable(), new Entry(sb.state(), sb.be().orElse(null)));
+			}
+		}
 	}
 }

@@ -6,10 +6,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.authority.domain.AuthorityDomain;
+
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
@@ -17,6 +22,9 @@ import net.minecraft.world.food.FoodData;
 import net.minecraft.world.inventory.PlayerEnderChestContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -224,5 +232,71 @@ public final class PlayerSnapshot {
 		player.onLeaveCombat();
 		player.setPortalCooldown(0);
 		player.portalProcess = null;
+	}
+
+	// ---- persistence ----------------------------------------------------------------------
+
+	public CompoundTag toTag(HolderLookup.Provider provider) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
+			out.store("dimension", Level.RESOURCE_KEY_CODEC, dimension);
+			out.putDouble("x", x);
+			out.putDouble("y", y);
+			out.putDouble("z", z);
+			out.putFloat("yaw", yaw);
+			out.putFloat("pitch", pitch);
+			out.putInt("radius", radius);
+			out.putFloat("health", health);
+			out.putInt("xpLevel", xpLevel);
+			out.putInt("xpTotal", xpTotal);
+			out.putFloat("xpProgress", xpProgress);
+			out.putInt("food", foodLevel);
+			out.putFloat("saturation", saturation);
+			out.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), inventory);
+			List<ItemStack> armorList = new ArrayList<>();
+			for (EquipmentSlot slot : ARMOR_SLOTS) {
+				armorList.add(armor.getOrDefault(slot, ItemStack.EMPTY));
+			}
+			out.store("armor", ItemStack.OPTIONAL_CODEC.listOf(), armorList);
+			out.store("enderChest", ItemStack.OPTIONAL_CODEC.listOf(), enderChest);
+			out.store("effects", MobEffectInstance.CODEC.listOf(), effects);
+			return out.buildResult();
+		}
+	}
+
+	public static PlayerSnapshot fromTag(HolderLookup.Provider provider, CompoundTag tag) {
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			ValueInput in = TagValueInput.create(reporter, provider, tag);
+			ResourceKey<Level> dimension =
+					in.read("dimension", Level.RESOURCE_KEY_CODEC).orElse(Level.OVERWORLD);
+			double x = in.getDoubleOr("x", 0);
+			double y = in.getDoubleOr("y", 0);
+			double z = in.getDoubleOr("z", 0);
+			float yaw = in.getFloatOr("yaw", 0);
+			float pitch = in.getFloatOr("pitch", 0);
+			int radius = in.getIntOr("radius", SnapshotManager.DEFAULT_RADIUS);
+			float health = in.getFloatOr("health", 20);
+			int xpLevel = in.getIntOr("xpLevel", 0);
+			int xpTotal = in.getIntOr("xpTotal", 0);
+			float xpProgress = in.getFloatOr("xpProgress", 0);
+			int food = in.getIntOr("food", 20);
+			float saturation = in.getFloatOr("saturation", 5);
+			List<ItemStack> inventory =
+					new ArrayList<>(in.read("inventory", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of()));
+			List<ItemStack> armorList =
+					in.read("armor", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of());
+			Map<EquipmentSlot, ItemStack> armor = new EnumMap<>(EquipmentSlot.class);
+			for (int idx = 0; idx < ARMOR_SLOTS.length; idx++) {
+				armor.put(ARMOR_SLOTS[idx], idx < armorList.size() ? armorList.get(idx) : ItemStack.EMPTY);
+			}
+			List<ItemStack> enderChest =
+					new ArrayList<>(in.read("enderChest", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of()));
+			List<MobEffectInstance> effects =
+					new ArrayList<>(in.read("effects", MobEffectInstance.CODEC.listOf()).orElse(List.of()));
+			return new PlayerSnapshot(dimension, x, y, z, yaw, pitch, radius, health,
+					xpLevel, xpTotal, xpProgress, food, saturation, inventory, armor, enderChest, effects);
+		}
 	}
 }

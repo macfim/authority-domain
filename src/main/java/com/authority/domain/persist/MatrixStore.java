@@ -1,0 +1,64 @@
+package com.authority.domain.persist;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
+
+/**
+ * Persists each player's Matrix across quit/relog. Stored in the overworld's data storage
+ * (data/authority_domain/matrix.dat). Each entry holds the four already-serialized snapshot tags;
+ * the registry-aware codecs inside them are handled when the snapshots build their own tags, so
+ * the store itself only needs the opaque {@link CompoundTag} codec.
+ */
+public final class MatrixStore extends SavedData {
+
+	/** One player's serialized Matrix: the four snapshot tags + the owning player UUID. */
+	public record MatrixData(UUID owner, CompoundTag player, CompoundTag entities, CompoundTag world,
+			CompoundTag journal) {
+		static final Codec<MatrixData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				UUIDUtil.STRING_CODEC.fieldOf("owner").forGetter(MatrixData::owner),
+				CompoundTag.CODEC.fieldOf("player").forGetter(MatrixData::player),
+				CompoundTag.CODEC.fieldOf("entities").forGetter(MatrixData::entities),
+				CompoundTag.CODEC.fieldOf("world").forGetter(MatrixData::world),
+				CompoundTag.CODEC.fieldOf("journal").forGetter(MatrixData::journal))
+				.apply(instance, MatrixData::new));
+	}
+
+	private static final Codec<MatrixStore> CODEC =
+			MatrixData.CODEC.listOf().xmap(list -> new MatrixStore(list), store -> store.matrices);
+
+	public static final SavedDataType<MatrixStore> TYPE = new SavedDataType<>(
+			Identifier.fromNamespaceAndPath("authority_domain", "matrix"),
+			MatrixStore::new,
+			CODEC,
+			DataFixTypes.LEVEL);
+
+	private List<MatrixData> matrices;
+
+	public MatrixStore() {
+		this.matrices = new ArrayList<>();
+	}
+
+	private MatrixStore(List<MatrixData> matrices) {
+		this.matrices = new ArrayList<>(matrices);
+	}
+
+	public List<MatrixData> matrices() {
+		return matrices;
+	}
+
+	public void set(List<MatrixData> matrices) {
+		this.matrices = new ArrayList<>(matrices);
+		setDirty();
+	}
+}

@@ -6,6 +6,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.clock.WorldClock;
@@ -66,6 +67,19 @@ public final class WorldStateSnapshot {
 		weather.setThunderTime(thunderTime);
 		weather.setClearWeatherTime(clearWeatherTime);
 		weather.setDirty();
+
+		// Snap the VISUAL weather instantly. The WeatherData flags alone let the world's
+		// rain/thunder level drift toward the target over several seconds; set the levels
+		// directly and tell clients to jump rather than fade.
+		float rainTarget = raining ? 1.0F : 0.0F;
+		float thunderTarget = thundering ? 1.0F : 0.0F;
+		level.setRainLevel(rainTarget);
+		level.setThunderLevel(thunderTarget);
+		var players = level.getServer().getPlayerList();
+		players.broadcastAll(new ClientboundGameEventPacket(
+				raining ? ClientboundGameEventPacket.START_RAINING : ClientboundGameEventPacket.STOP_RAINING, 0.0F));
+		players.broadcastAll(new ClientboundGameEventPacket(ClientboundGameEventPacket.RAIN_LEVEL_CHANGE, rainTarget));
+		players.broadcastAll(new ClientboundGameEventPacket(ClientboundGameEventPacket.THUNDER_LEVEL_CHANGE, thunderTarget));
 	}
 
 	// ---- persistence ----------------------------------------------------------------------

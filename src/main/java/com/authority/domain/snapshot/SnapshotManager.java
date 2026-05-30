@@ -31,10 +31,13 @@ import net.minecraft.world.phys.AABB;
 public final class SnapshotManager {
 	/**
 	 * Default Domain radius in blocks — the leash half-extent (how far you can stray from the
-	 * Matrix before it collapses). The block REWIND is unbounded (the journal records changes
-	 * anywhere), so this only limits roaming; the journal makes a large value cheap.
+	 * Matrix before it collapses) and the area mobs/items rewind within. Blocks rewind unbounded
+	 * via the journal, so this only limits roaming + the entity area. Tunable with /matrix radius.
 	 */
-	public static final int DEFAULT_RADIUS = 96;
+	public static final int DEFAULT_RADIUS = 48;
+
+	/** Current configurable Domain radius; applies to the next /matrix set. */
+	private int radius = DEFAULT_RADIUS;
 
 	private final Map<UUID, PlayerSnapshot> snapshots = new HashMap<>();
 	private final Map<UUID, EntitySnapshot> entities = new HashMap<>();
@@ -50,8 +53,8 @@ public final class SnapshotManager {
 	public void capture(ServerPlayer player) {
 		UUID id = player.getUUID();
 		ServerLevel level = player.level();
-		snapshots.put(id, PlayerSnapshot.capture(player, DEFAULT_RADIUS));
-		entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), DEFAULT_RADIUS)));
+		snapshots.put(id, PlayerSnapshot.capture(player, radius));
+		entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius)));
 		worldState.put(id, WorldStateSnapshot.capture(level));
 		// Begin journaling every block change in this dimension until the loop or /matrix clear.
 		BlockJournal.arm(level.dimension());
@@ -76,6 +79,15 @@ public final class SnapshotManager {
 	/** Returns true (and clears the flag) if a loop restore is scheduled for this player. */
 	public boolean consumePendingLoop(ServerPlayer player) {
 		return pendingLoop.remove(player.getUUID());
+	}
+
+	public int getRadius() {
+		return radius;
+	}
+
+	/** Set the Domain radius (clamped 8..256), used for the next /matrix set. */
+	public void setRadius(int blocks) {
+		this.radius = Math.max(8, Math.min(256, blocks));
 	}
 
 	/**

@@ -2,6 +2,7 @@ package com.authority.domain.command;
 
 import com.authority.domain.AuthorityDomain;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -40,6 +41,17 @@ public final class MatrixCommand {
 							() -> Component.literal(AuthorityDomain.SNAPSHOTS.status(player)),
 							false);
 					return 1;
-				})));
+				}))
+				.then(Commands.literal("radius")
+						.then(Commands.argument("blocks", IntegerArgumentType.integer(8, 256))
+								.executes(ctx -> {
+									int blocks = IntegerArgumentType.getInteger(ctx, "blocks");
+									AuthorityDomain.SNAPSHOTS.setRadius(blocks);
+									ctx.getSource().sendSuccess(() -> Component.literal(
+											"§dDomain radius set to §f" + blocks
+													+ "§d. §7Applies to your next /matrix set."),
+											false);
+									return 1;
+								}))));
 	}
 }

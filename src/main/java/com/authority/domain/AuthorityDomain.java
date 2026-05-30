@@ -27,13 +27,15 @@ public class AuthorityDomain implements ModInitializer {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
 				MatrixCommand.register(dispatcher));
 
-		// When the player would die inside an active Domain, veto the death and loop them
-		// back to the Matrix. Returning false keeps the entity alive; restore() also tops up
-		// health so vanilla does not immediately re-kill on the next tick.
+		// When the player would die inside an active Domain, veto the death and SCHEDULE the loop
+		// for end-of-tick. We keep them alive now (top up health) but DEFER the restore, so any
+		// block changes still pending this tick — e.g. a creeper's crater, which is dug AFTER the
+		// lethal damage is dealt — are fully journaled before we undo them.
 		ServerLivingEntityEvents.ALLOW_DEATH.register((entity, damageSource, damageAmount) -> {
 			if (entity instanceof ServerPlayer player) {
 				if (SNAPSHOTS.shouldLoop(player)) {
-					SNAPSHOTS.restore(player);
+					player.setHealth(player.getMaxHealth());
+					SNAPSHOTS.markPendingLoop(player);
 					return false;
 				}
 				// A death that is NOT looped is final: it happened beyond the Domain's reach,
@@ -43,11 +45,15 @@ public class AuthorityDomain implements ModInitializer {
 			return true;
 		});
 
-		// Each tick, warn players as they cross the Domain boundary (out, where death is
-		// final, or back in, where they are anchored again).
+		// End of tick — after every explosion/event has finished and been journaled: run any
+		// scheduled loop restore; otherwise enforce the Domain leash.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-				SNAPSHOTS.tickBoundary(player);
+				if (SNAPSHOTS.consumePendingLoop(player)) {
+					SNAPSHOTS.restore(player);
+				} else {
+					SNAPSHOTS.tickBoundary(player);
+				}
 			}
 		});
 	}

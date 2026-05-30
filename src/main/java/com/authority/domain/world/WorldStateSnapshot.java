@@ -1,0 +1,62 @@
+package com.authority.domain.world;
+
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.clock.WorldClock;
+import net.minecraft.world.clock.WorldClocks;
+import net.minecraft.world.level.saveddata.WeatherData;
+
+/**
+ * Captures the world's day-time (the 26.1 {@code ServerClockManager} tick counter) and weather at
+ * the Matrix, and rolls them back on a loop — so dying after two in-game days returns you to the
+ * day and weather you set the Matrix on.
+ */
+public final class WorldStateSnapshot {
+	private final long clockTicks;
+	private final boolean raining;
+	private final int rainTime;
+	private final boolean thundering;
+	private final int thunderTime;
+	private final int clearWeatherTime;
+
+	private WorldStateSnapshot(long clockTicks, boolean raining, int rainTime, boolean thundering,
+			int thunderTime, int clearWeatherTime) {
+		this.clockTicks = clockTicks;
+		this.raining = raining;
+		this.rainTime = rainTime;
+		this.thundering = thundering;
+		this.thunderTime = thunderTime;
+		this.clearWeatherTime = clearWeatherTime;
+	}
+
+	private static Holder<WorldClock> overworldClock(ServerLevel level) {
+		return level.registryAccess()
+				.lookupOrThrow(Registries.WORLD_CLOCK)
+				.getOrThrow(WorldClocks.OVERWORLD);
+	}
+
+	public static WorldStateSnapshot capture(ServerLevel level) {
+		WeatherData weather = level.getWeatherData();
+		return new WorldStateSnapshot(
+				level.clockManager().getTotalTicks(overworldClock(level)),
+				weather.isRaining(), weather.getRainTime(),
+				weather.isThundering(), weather.getThunderTime(),
+				weather.getClearWeatherTime());
+	}
+
+	public void restore(ServerLevel level) {
+		// Day-time / clock — roll the world clock back and resync clients.
+		level.clockManager().setTotalTicks(overworldClock(level), clockTicks);
+		level.getServer().getPlayerList().broadcastAll(level.clockManager().createFullSyncPacket());
+
+		// Weather.
+		WeatherData weather = level.getWeatherData();
+		weather.setRaining(raining);
+		weather.setRainTime(rainTime);
+		weather.setThundering(thundering);
+		weather.setThunderTime(thunderTime);
+		weather.setClearWeatherTime(clearWeatherTime);
+		weather.setDirty();
+	}
+}

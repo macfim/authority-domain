@@ -1,8 +1,13 @@
 package com.authority.domain.snapshot;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+
+import com.authority.domain.journal.BlockJournal;
+import com.authority.domain.world.WorldStateSnapshot;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -17,31 +22,47 @@ import net.minecraft.world.phys.AABB;
  * Authority being a bounded territory rather than the whole world.
  */
 public final class SnapshotManager {
-	/** Default Domain radius in blocks (cube half-extent around the Matrix). */
-	public static final int DEFAULT_RADIUS = 24;
+	/**
+	 * Default Domain radius in blocks — the leash half-extent (how far you can stray from the
+	 * Matrix before it collapses). The block REWIND is unbounded (the journal records changes
+	 * anywhere), so this only limits roaming; the journal makes a large value cheap.
+	 */
+	public static final int DEFAULT_RADIUS = 96;
 
 	private final Map<UUID, PlayerSnapshot> snapshots = new HashMap<>();
-	private final Map<UUID, BlockSnapshot> blocks = new HashMap<>();
-	private final Map<UUID, BlockEntitySnapshot> blockEntities = new HashMap<>();
 	private final Map<UUID, EntitySnapshot> entities = new HashMap<>();
+	private final Map<UUID, WorldStateSnapshot> worldState = new HashMap<>();
+	/** Players whose death was vetoed this tick; their loop restore runs at end-of-tick. */
+	private final Set<UUID> pendingLoop = new HashSet<>();
 
-	/** Anchor the Matrix: snapshot the player AND the whole Domain (blocks, container contents, entities). */
+	/** Anchor the Matrix: snapshot the player + entities + time/weather, and ARM the block journal. */
 	public void capture(ServerPlayer player) {
 		UUID id = player.getUUID();
 		ServerLevel level = player.level();
-		BlockPos center = player.blockPosition();
 		snapshots.put(id, PlayerSnapshot.capture(player, DEFAULT_RADIUS));
-		blocks.put(id, BlockSnapshot.capture(level, center, DEFAULT_RADIUS));
-		blockEntities.put(id, BlockEntitySnapshot.capture(level, center, DEFAULT_RADIUS));
-		entities.put(id, EntitySnapshot.capture(level, domainCube(center, DEFAULT_RADIUS)));
+		entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), DEFAULT_RADIUS)));
+		worldState.put(id, WorldStateSnapshot.capture(level));
+		// Begin journaling every block change in this dimension until the loop or /matrix clear.
+		BlockJournal.arm(level.dimension());
 	}
 
 	public void clear(ServerPlayer player) {
 		UUID id = player.getUUID();
 		snapshots.remove(id);
-		blocks.remove(id);
-		blockEntities.remove(id);
 		entities.remove(id);
+		worldState.remove(id);
+		pendingLoop.remove(id);
+		BlockJournal.disarm();
+	}
+
+	/** Mark that this player's loop is scheduled to run at end-of-tick (the death was vetoed). */
+	public void markPendingLoop(ServerPlayer player) {
+		pendingLoop.add(player.getUUID());
+	}
+
+	/** Returns true (and clears the flag) if a loop restore is scheduled for this player. */
+	public boolean consumePendingLoop(ServerPlayer player) {
+		return pendingLoop.remove(player.getUUID());
 	}
 
 	/**
@@ -104,8 +125,8 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Loop back to the Matrix in strict order — blocks, then container contents, then entities,
-	 * then the player last (so the player is never among the rebuilt entities).
+	 * Loop back to the Matrix in strict order — world blocks + container contents (journal), then
+	 * entities, then time/weather, then the player last (so the player is never among rebuilt entities).
 	 */
 	public void restore(ServerPlayer player) {
 		UUID id = player.getUUID();
@@ -115,18 +136,16 @@ public final class SnapshotManager {
 		}
 		ServerLevel level = player.level();
 
-		BlockSnapshot block = blocks.get(id);
-		if (block != null) {
-			block.restore(level);
-		}
-		BlockEntitySnapshot blockEntity = blockEntities.get(id);
-		if (blockEntity != null) {
-			blockEntity.restore(level);
-		}
+		// Undo every journaled block/container change in the Matrix's dimension, anywhere.
+		BlockJournal.restore(level);
 		EntitySnapshot entity = entities.get(id);
 		if (entity != null) {
 			// Derive the cube from the stored Matrix anchor, not the player's death position.
 			entity.restore(level, domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius));
+		}
+		WorldStateSnapshot world = worldState.get(id);
+		if (world != null) {
+			world.restore(level);
 		}
 		snap.restore(player);
 	}

@@ -1,0 +1,7 @@
+# Normalize line endings to LF on commit; keep Windows scripts as-is.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+gradlew text eol=lf
+*.jar binary
+*.png binary

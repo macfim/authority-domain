@@ -1,0 +1,147 @@
+package com.authority.domain.snapshot;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import com.authority.domain.AuthorityDomain;
+
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.phys.AABB;
+
+/**
+ * Snapshot of every non-player entity in the Domain cube (mobs, dropped items, item frames,
+ * paintings, armor stands, vehicles with their riders, ...), so that on each loop the living
+ * contents of the Domain rewind exactly like its blocks do.
+ *
+ * <p>Only ROOT entities are serialized. {@link Entity#save} refuses to write a passenger by
+ * itself (it returns {@code false} when {@code isPassenger()}), and {@code saveWithoutId} writes
+ * each vehicle's passengers as a recursive {@code "Passengers"} list. So one saved tag per root
+ * captures the whole vehicle/rider stack, and {@link EntityType#create(ValueInput, net.minecraft.world.level.Level,
+ * EntitySpawnReason)} rebuilds the entire stack (re-attaching riders) with the original UUIDs.
+ *
+ * <p>On restore every saved UUID (root <em>and</em> indirect passengers) is discarded first —
+ * including any entity that wandered out of the cube — because
+ * {@link ServerLevel#tryAddFreshEntityWithPassengers} silently adds nothing if any UUID in the
+ * stack still exists (the duplicate-UUID guard behind MC-82945).
+ */
+public final class EntitySnapshot {
+
+	/** One saved root entity: its full NBT (incl. nested Passengers) plus every UUID in its stack. */
+	private static final class SavedEntity {
+		final CompoundTag tag;
+		final List<UUID> stackUuids;
+
+		SavedEntity(CompoundTag tag, List<UUID> stackUuids) {
+			this.tag = tag;
+			this.stackUuids = stackUuids;
+		}
+	}
+
+	private final List<SavedEntity> saved;
+	/** Flat union of every UUID across every saved stack (for fast collision clearing on restore). */
+	private final Set<UUID> allSavedUuids;
+
+	private EntitySnapshot(List<SavedEntity> saved, Set<UUID> allSavedUuids) {
+		this.saved = saved;
+		this.allSavedUuids = allSavedUuids;
+	}
+
+	/** Capture every non-player entity whose bounding box intersects {@code cube}. */
+	public static EntitySnapshot capture(ServerLevel level, AABB cube) {
+		HolderLookup.Provider provider = level.registryAccess();
+
+		List<Entity> inCube = level.getEntitiesOfClass(
+				Entity.class, cube, e -> !(e instanceof Player) && !e.isRemoved());
+
+		List<SavedEntity> saved = new ArrayList<>();
+		Set<UUID> allSavedUuids = new HashSet<>();
+		Set<UUID> savedRoots = new HashSet<>();
+
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			for (Entity entity : inCube) {
+				Entity root = entity.getRootVehicle();
+				// A player riding a mob would make the player the root — never capture that stack.
+				if (root instanceof Player || root.isRemoved()) {
+					continue;
+				}
+				if (!savedRoots.add(root.getUUID())) {
+					continue; // already captured this vehicle stack via another passenger
+				}
+
+				TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
+				if (!root.save(out)) {
+					savedRoots.remove(root.getUUID());
+					continue;
+				}
+				CompoundTag tag = out.buildResult();
+
+				List<UUID> stackUuids = new ArrayList<>();
+				for (Entity member : root.getSelfAndPassengers().toList()) {
+					stackUuids.add(member.getUUID());
+				}
+				allSavedUuids.addAll(stackUuids);
+				saved.add(new SavedEntity(tag, stackUuids));
+			}
+		}
+		return new EntitySnapshot(saved, allSavedUuids);
+	}
+
+	/**
+	 * Rewind the Domain's entities: remove the current set (cube contents + any wandered-out
+	 * member by saved UUID), then recreate each saved stack with its original UUIDs.
+	 */
+	public void restore(ServerLevel level, AABB cube) {
+		// ---- (1) Discard everything we are about to replace, BEFORE adding anything. ----
+		Set<UUID> toRemove = new HashSet<>();
+
+		// (a) Whatever non-player entities are sitting in the cube right now.
+		for (Entity e : level.getEntitiesOfClass(Entity.class, cube, e -> !(e instanceof Player))) {
+			toRemove.add(e.getUUID());
+		}
+		// (b) Every saved UUID (root + passengers) wherever it drifted to — clears the collision
+		//     that would otherwise make tryAddFreshEntityWithPassengers a silent no-op.
+		toRemove.addAll(allSavedUuids);
+
+		for (UUID id : toRemove) {
+			Entity e = level.getEntityInAnyDimension(id);
+			if (e != null && !(e instanceof Player) && !e.isRemoved()) {
+				e.discard();
+			}
+		}
+
+		// ---- (2) Recreate each saved root stack and add it whole, preserving UUIDs. ----
+		HolderLookup.Provider provider = level.registryAccess();
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			for (SavedEntity entry : saved) {
+				ValueInput in = TagValueInput.create(reporter, provider, entry.tag);
+				Optional<Entity> created = EntityType.create(in, level, EntitySpawnReason.LOAD);
+				if (created.isEmpty()) {
+					continue;
+				}
+				Entity root = created.get();
+				if (!level.tryAddFreshEntityWithPassengers(root)) {
+					AuthorityDomain.LOGGER.warn(
+							"[Authority: Domain] Refused to re-add entity stack {} (UUID still present?)",
+							root.getUUID());
+					root.discard();
+				}
+			}
+		}
+	}
+}

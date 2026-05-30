@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "authority_domain",
+	"version": "${version}",
+	"name": "Authority: Domain",
+	"description": "Re:Zero — Aldebaran's 'Domain' Authority. Speak a word to set your Matrix; die inside the Domain and time loops back to it.",
+	"authors": [
+		"macfim"
+	],
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.authority.domain.AuthorityDomain"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.2",
+		"minecraft": "~26.1.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

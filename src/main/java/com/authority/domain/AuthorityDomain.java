@@ -63,13 +63,14 @@ public class AuthorityDomain implements ModInitializer {
 		});
 
 		// End of tick — after every explosion/event has finished and been journaled: run any
-		// scheduled loop restore; otherwise enforce the Domain leash.
+		// scheduled loop restore; otherwise enforce the Domain leash and keep the world dense.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 				if (SNAPSHOTS.consumePendingLoop(player)) {
 					SNAPSHOTS.restore(player);
 				} else {
 					SNAPSHOTS.tickBoundary(player);
+					SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
 				}
 			}
 			SNAPSHOTS.tickPersistence(server);

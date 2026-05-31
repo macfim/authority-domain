@@ -112,7 +112,9 @@ public final class EntitySnapshot {
 
 	/**
 	 * Rewind the Domain's entities: remove the current set (cube contents + any wandered-out
-	 * member by saved UUID), then recreate each saved stack with its original UUIDs.
+	 * member by saved UUID), then recreate each saved stack with its original UUIDs. Every mob in the
+	 * cube at set-time is restored to that exact state — full health, original spot — so on each death
+	 * you refight the same foes you anchored on, until you finally clear them in a single life.
 	 */
 	public void restore(ServerLevel level, AABB cube) {
 		// ---- (1) Discard everything we are about to replace, BEFORE adding anything. ----

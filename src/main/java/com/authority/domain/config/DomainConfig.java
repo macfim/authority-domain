@@ -46,19 +46,19 @@ public final class DomainConfig {
 	/** Experience levels burned per loop (0 = off). */
 	public int xpTollLevels = 0;
 
-	// --- The Domain as a trial (raise the stakes so the loop actually matters) ---
-	/** Turn the armed Domain into a proving ground: empower its mobs and conjure fresh threats inside it. */
-	public boolean domainTrial = true;
-	/** Empower every hostile inside the Domain (Strength + Speed + extra health). */
-	public boolean trialStrongerMobs = true;
-	/** Strength of that empowerment as a tier (1 = I, 2 = II, …); 0 disables the buff. */
-	public int trialMobStrength = 1;
-	/** Conjure extra hostiles inside the Domain — only in spots dark enough for a natural spawn. */
-	public boolean trialExtraSpawns = true;
-	/** Stop conjuring once this many hostiles are already inside the Domain. */
-	public int trialMaxMobs = 24;
-	/** Allow creepers among the conjured threats — off by default so the trial can't crater your base. */
-	public boolean trialAllowCreepers = false;
+	// --- A harder world: more mobs to fight (the loop refights whatever you anchor on) ---
+	/** Spawn extra hostiles near you in dark spots as you explore, so dangerous groups actually form. */
+	public boolean denserSpawns = true;
+	/** Stop adding hostiles once this many are already near you. */
+	public int denserSpawnsMax = 12;
+	/** Include creepers among the extra spawns — off by default so they can't surprise-crater your base. */
+	public boolean denserSpawnsCreepers = false;
+
+	// --- The Domain sharpens the fight you anchor on ---
+	/** Empower hostiles inside an armed Domain (Strength + Speed + extra health). */
+	public boolean strongerMobs = true;
+	/** Strength of that empowerment as a tier (1 = I … 5); 0 disables it. */
+	public int mobStrength = 1;
 
 	// --- Feedback / immersion ---
 	public boolean rememberDeathCause = true;

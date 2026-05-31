@@ -95,12 +95,11 @@ public final class MatrixCommand {
 				case "warndistance" -> c.boundaryWarnDistance = Integer.parseInt(value);
 				case "loopcue" -> c.loopCue = parseBool(value);
 				case "deathmemory" -> c.rememberDeathCause = parseBool(value);
-				case "trial" -> c.domainTrial = parseBool(value);
-				case "strongermobs" -> c.trialStrongerMobs = parseBool(value);
-				case "mobstrength" -> c.trialMobStrength = Math.max(0, Math.min(5, Integer.parseInt(value)));
-				case "extraspawns" -> c.trialExtraSpawns = parseBool(value);
-				case "maxmobs" -> c.trialMaxMobs = Math.max(0, Math.min(200, Integer.parseInt(value)));
-				case "allowcreepers" -> c.trialAllowCreepers = parseBool(value);
+				case "denserspawns" -> c.denserSpawns = parseBool(value);
+				case "maxmobs" -> c.denserSpawnsMax = Math.max(0, Math.min(100, Integer.parseInt(value)));
+				case "allowcreepers" -> c.denserSpawnsCreepers = parseBool(value);
+				case "strongermobs" -> c.strongerMobs = parseBool(value);
+				case "mobstrength" -> c.mobStrength = Math.max(0, Math.min(5, Integer.parseInt(value)));
 				case "radius" -> {
 					c.defaultRadius = Integer.parseInt(value);
 					AuthorityDomain.SNAPSHOTS.setRadius(c.defaultRadius);
@@ -132,9 +131,9 @@ public final class MatrixCommand {
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7loopCue=§f" + c.loopCue
 				+ " §7deathMemory=§f" + c.rememberDeathCause + " §7radius=§f" + c.defaultRadius + "\n"
-				+ "§7 trial=§f" + c.domainTrial + " §7strongerMobs=§f" + c.trialStrongerMobs
-				+ " §7mobStrength=§f" + c.trialMobStrength + " §7extraSpawns=§f" + c.trialExtraSpawns
-				+ " §7maxMobs=§f" + c.trialMaxMobs + " §7allowCreepers=§f" + c.trialAllowCreepers;
+				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
+				+ " §7allowCreepers=§f" + c.denserSpawnsCreepers
+				+ " §7strongerMobs=§f" + c.strongerMobs + " §7mobStrength=§f" + c.mobStrength;
 		src.sendSuccess(() -> Component.literal(msg), false);
 		return 1;
 	}

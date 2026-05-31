@@ -51,7 +51,6 @@ public final class DomainConfig {
 	public boolean boundaryParticles = true;
 	/** Show the boundary wall + warning within this many blocks of the edge. */
 	public int boundaryWarnDistance = 8;
-	public boolean armedAura = true;
 	/** Sound + particle burst on a loop. */
 	public boolean loopCue = true;
 

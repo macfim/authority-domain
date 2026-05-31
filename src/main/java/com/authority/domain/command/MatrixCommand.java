@@ -26,17 +26,13 @@ public final class MatrixCommand {
 				.then(Commands.literal("set").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					AuthorityDomain.SNAPSHOTS.capture(player);
-					ctx.getSource().sendSuccess(
-							() -> Component.literal("§dMatrix set. §7The Domain is anchored to this moment."),
-							false);
+					player.sendSystemMessage(Component.literal("§dMatrix set"), true);
 					return 1;
 				}))
 				.then(Commands.literal("clear").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					AuthorityDomain.SNAPSHOTS.clear(player);
-					ctx.getSource().sendSuccess(
-							() -> Component.literal("§7The Domain collapses. No checkpoint remains."),
-							false);
+					player.sendSystemMessage(Component.literal("§7Matrix cleared"), true);
 					return 1;
 				}))
 				.then(Commands.literal("status").executes(ctx -> {
@@ -49,25 +45,22 @@ public final class MatrixCommand {
 				.then(Commands.literal("show").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					if (AuthorityDomain.SNAPSHOTS.showBoundary(player)) {
-						ctx.getSource().sendSuccess(() -> Component.literal(
-								"§dThe Domain's edge shimmers into view."), false);
+						player.sendSystemMessage(Component.literal("§dShowing Domain edge"), true);
 						return 1;
 					}
-					ctx.getSource().sendFailure(Component.literal(
-							"§cNo Matrix set — there is no Domain to reveal."));
+					player.sendSystemMessage(Component.literal("§cNo Matrix set"), true);
 					return 0;
 				}))
 				.then(Commands.literal("radius")
 						.then(Commands.argument("blocks", IntegerArgumentType.integer(8, 256))
 								.executes(ctx -> {
+									ServerPlayer player = ctx.getSource().getPlayerOrException();
 									int blocks = IntegerArgumentType.getInteger(ctx, "blocks");
 									AuthorityDomain.SNAPSHOTS.setRadius(blocks);
 									DomainConfig.get().defaultRadius = blocks;
 									DomainConfig.save();
-									ctx.getSource().sendSuccess(() -> Component.literal(
-											"§dDomain radius set to §f" + blocks
-													+ "§d. §7Applies to your next /matrix set."),
-											false);
+									player.sendSystemMessage(
+											Component.literal("§dRadius §f" + blocks), true);
 									return 1;
 								})))
 				.then(Commands.literal("config")
@@ -100,7 +93,6 @@ public final class MatrixCommand {
 				case "rewindblocks" -> c.rewindBlocks = parseBool(value);
 				case "boundary" -> c.boundaryParticles = parseBool(value);
 				case "warndistance" -> c.boundaryWarnDistance = Integer.parseInt(value);
-				case "aura" -> c.armedAura = parseBool(value);
 				case "loopcue" -> c.loopCue = parseBool(value);
 				case "deathmemory" -> c.rememberDeathCause = parseBool(value);
 				case "radius" -> {
@@ -132,7 +124,7 @@ public final class MatrixCommand {
 				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers
 				+ "§7,§fblocks=" + c.rewindBlocks + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
-				+ " §7aura=§f" + c.armedAura + " §7loopCue=§f" + c.loopCue
+				+ " §7loopCue=§f" + c.loopCue
 				+ " §7deathMemory=§f" + c.rememberDeathCause + " §7radius=§f" + c.defaultRadius;
 		src.sendSuccess(() -> Component.literal(msg), false);
 		return 1;

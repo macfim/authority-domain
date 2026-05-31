@@ -196,9 +196,9 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse), render the
-	 * boundary as you near the edge, and trail the Witch's aura while a Matrix is armed. Travelling
-	 * to another dimension no longer collapses the Matrix when {@code allowDimensionTravel} is on.
+	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse) and render the
+	 * boundary as you near the edge. Travelling to another dimension no longer collapses the Matrix
+	 * when {@code allowDimensionTravel} is on.
 	 */
 	public void tickBoundary(ServerPlayer player) {
 		PlayerSnapshot snap = snapshots.get(player.getUUID());
@@ -213,8 +213,7 @@ public final class SnapshotManager {
 					Math.max(Math.abs(player.getY() - snap.y), Math.abs(player.getZ() - snap.z)));
 			if (worst > snap.radius) {
 				clear(player);
-				player.sendSystemMessage(Component.literal(
-						"§cYou have strayed beyond the Domain. §7The Matrix collapses."));
+				player.sendSystemMessage(Component.literal("§cStrayed too far — Matrix lost"), true);
 				return;
 			}
 			if (cfg.boundaryParticles && (snap.radius - worst) <= cfg.boundaryWarnDistance
@@ -224,15 +223,8 @@ public final class SnapshotManager {
 			}
 		} else if (!cfg.allowDimensionTravel) {
 			clear(player);
-			player.sendSystemMessage(Component.literal(
-					"§cYou have left the Domain's dimension. §7The Matrix collapses."));
+			player.sendSystemMessage(Component.literal("§cLeft the dimension — Matrix lost"), true);
 			return;
-		}
-
-		// The Domain's power lingers around you while a Matrix is armed (any dimension).
-		if (cfg.armedAura && player.tickCount % 6 == 0) {
-			player.level().sendParticles(ParticleTypes.PORTAL,
-					player.getX(), player.getY() + 1.0, player.getZ(), 2, 0.3, 0.6, 0.3, 0.0);
 		}
 
 		// /matrix show: trace the full Domain outline for a few seconds so you can see its bounds.
@@ -349,8 +341,7 @@ public final class SnapshotManager {
 	public void onRealDeath(ServerPlayer player) {
 		if (snapshots.containsKey(player.getUUID())) {
 			clear(player);
-			player.sendSystemMessage(Component.literal(
-					"§4Your Domain collapses — you have died beyond its reach."));
+			player.sendSystemMessage(Component.literal("§4Died outside the Domain — Matrix lost"), true);
 		}
 	}
 
@@ -408,7 +399,7 @@ public final class SnapshotManager {
 
 		Component death = lastDeath.get(id);
 		if (death != null && cfg.rememberDeathCause) {
-			player.sendSystemMessage(Component.literal("§8✦ You remember dying: §7").append(death));
+			player.sendSystemMessage(Component.literal("§7You remember: §8").append(death), true);
 		}
 	}
 

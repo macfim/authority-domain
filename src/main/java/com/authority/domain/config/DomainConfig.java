@@ -31,14 +31,18 @@ public final class DomainConfig {
 	// --- What a loop rewinds ---
 	public boolean rewindBlocks = true;
 	public boolean rewindEntities = true;
+	/** Rewind block-entity CONTENTS in the Domain (looted chests, used furnaces, …) refill on a loop. */
+	public boolean rewindContainers = true;
 	public boolean rewindTime = true;
 	public boolean rewindWeather = true;
 
-	// --- The price of the redo (a growing MENTAL burden) ---
-	/** Apply the rewind toll: disorientation from the first loop, dread that grows as deaths pile up. */
+	// --- The price of the redo (an accumulating MENTAL burden) ---
+	/** Apply the rewind toll: disorientation from the first loop, dread that grows as the burden mounts. */
 	public boolean rewindToll = true;
-	/** Loops before the Darkness (dread) begins; it then starts brief and lengthens with each loop. */
+	/** Burden level at which the Darkness (dread) begins; it then starts brief and lengthens as it climbs. */
 	public int tollDarknessAfterLoops = 5;
+	/** How fast the mental burden eases in real time (burden units recovered per minute of play). */
+	public double burdenRecoverPerMinute = 1.0;
 	/** Experience levels burned per loop (0 = off). */
 	public int xpTollLevels = 0;
 

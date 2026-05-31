@@ -46,6 +46,17 @@ public final class MatrixCommand {
 							false);
 					return 1;
 				}))
+				.then(Commands.literal("show").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					if (AuthorityDomain.SNAPSHOTS.showBoundary(player)) {
+						ctx.getSource().sendSuccess(() -> Component.literal(
+								"§dThe Domain's edge shimmers into view."), false);
+						return 1;
+					}
+					ctx.getSource().sendFailure(Component.literal(
+							"§cNo Matrix set — there is no Domain to reveal."));
+					return 0;
+				}))
 				.then(Commands.literal("radius")
 						.then(Commands.argument("blocks", IntegerArgumentType.integer(8, 256))
 								.executes(ctx -> {
@@ -79,11 +90,13 @@ public final class MatrixCommand {
 			switch (key.toLowerCase(Locale.ROOT)) {
 				case "toll" -> c.rewindToll = parseBool(value);
 				case "darknessafter" -> c.tollDarknessAfterLoops = Integer.parseInt(value);
+				case "burdenrecover" -> c.burdenRecoverPerMinute = Double.parseDouble(value);
 				case "xptoll" -> c.xpTollLevels = Integer.parseInt(value);
 				case "dimtravel" -> c.allowDimensionTravel = parseBool(value);
 				case "rewindtime" -> c.rewindTime = parseBool(value);
 				case "rewindweather" -> c.rewindWeather = parseBool(value);
 				case "rewindentities" -> c.rewindEntities = parseBool(value);
+				case "rewindcontainers" -> c.rewindContainers = parseBool(value);
 				case "rewindblocks" -> c.rewindBlocks = parseBool(value);
 				case "boundary" -> c.boundaryParticles = parseBool(value);
 				case "warndistance" -> c.boundaryWarnDistance = Integer.parseInt(value);
@@ -113,10 +126,11 @@ public final class MatrixCommand {
 		DomainConfig c = DomainConfig.get();
 		String msg = "§dAuthority: Domain §7— /matrix config <key> <value>:\n"
 				+ "§7 toll=§f" + c.rewindToll + " §7darknessAfter=§f" + c.tollDarknessAfterLoops
-				+ " §7xpToll=§f" + c.xpTollLevels + "\n"
+				+ " §7burdenRecover=§f" + c.burdenRecoverPerMinute + " §7xpToll=§f" + c.xpTollLevels + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather
-				+ "§7,§fentities=" + c.rewindEntities + "§7,§fblocks=" + c.rewindBlocks + "\n"
+				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers
+				+ "§7,§fblocks=" + c.rewindBlocks + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7aura=§f" + c.armedAura + " §7loopCue=§f" + c.loopCue
 				+ " §7deathMemory=§f" + c.rememberDeathCause + " §7radius=§f" + c.defaultRadius;

@@ -19,6 +19,7 @@ import org.lwjgl.glfw.GLFW;
 public final class AuthorityDomainClient implements ClientModInitializer {
 	private KeyMapping setKey;
 	private KeyMapping clearKey;
+	private KeyMapping showKey;
 
 	@Override
 	public void onInitializeClient() {
@@ -26,6 +27,8 @@ public final class AuthorityDomainClient implements ClientModInitializer {
 				"key.authority_domain.set", GLFW.GLFW_KEY_K, KeyMapping.Category.GAMEPLAY));
 		clearKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.authority_domain.clear", GLFW.GLFW_KEY_UNKNOWN, KeyMapping.Category.GAMEPLAY));
+		showKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.authority_domain.show", GLFW.GLFW_KEY_UNKNOWN, KeyMapping.Category.GAMEPLAY));
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			ClientPacketListener connection = client.getConnection();
@@ -37,6 +40,9 @@ public final class AuthorityDomainClient implements ClientModInitializer {
 			}
 			while (clearKey.consumeClick()) {
 				connection.sendCommand("matrix clear");
+			}
+			while (showKey.consumeClick()) {
+				connection.sendCommand("matrix show");
 			}
 		});
 

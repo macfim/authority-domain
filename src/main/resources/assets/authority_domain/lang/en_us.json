@@ -1,4 +1,5 @@
 {
 	"key.authority_domain.set": "Set Matrix",
-	"key.authority_domain.clear": "Clear Matrix"
+	"key.authority_domain.clear": "Clear Matrix",
+	"key.authority_domain.show": "Show Domain Boundary"
 }

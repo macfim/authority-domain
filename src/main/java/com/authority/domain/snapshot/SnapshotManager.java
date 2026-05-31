@@ -44,11 +44,20 @@ public final class SnapshotManager {
 
 	private final Map<UUID, PlayerSnapshot> snapshots = new HashMap<>();
 	private final Map<UUID, EntitySnapshot> entities = new HashMap<>();
+	private final Map<UUID, ContainerSnapshot> containers = new HashMap<>();
 	private final Map<UUID, WorldStateSnapshot> worldState = new HashMap<>();
 	/** How many times each Matrix has looped back (deaths returned), shown so you needn't count. */
 	private final Map<UUID, Integer> loops = new HashMap<>();
+	/**
+	 * Accumulating MENTAL burden per Matrix — rises with each loop and slowly recovers in real time
+	 * (see {@link #decayBurden}). The rewind toll scales off this, NOT the raw loop count: a panicked
+	 * flurry of deaths stacks the burden high (heavy toll), while spacing them out lets it ease.
+	 */
+	private final Map<UUID, Double> burden = new HashMap<>();
 	/** Last death cause per player, shown on the next loop ("you remember dying to…"). */
 	private final Map<UUID, Component> lastDeath = new HashMap<>();
+	/** Remaining ticks to render the full Domain outline for (set by /matrix show). */
+	private final Map<UUID, Integer> showTicks = new HashMap<>();
 	/** Players whose death was vetoed this tick; their loop restore runs at end-of-tick. */
 	private final Set<UUID> pendingLoop = new HashSet<>();
 
@@ -73,13 +82,20 @@ public final class SnapshotManager {
 		} else {
 			entities.remove(id);
 		}
+		if (cfg.rewindContainers) {
+			containers.put(id, ContainerSnapshot.capture(level, player.blockPosition(), radius));
+		} else {
+			containers.remove(id);
+		}
 		if (cfg.rewindTime || cfg.rewindWeather) {
 			worldState.put(id, WorldStateSnapshot.capture(level));
 		} else {
 			worldState.remove(id);
 		}
 		loops.put(id, 0); // a fresh anchor starts a fresh loop count
+		burden.put(id, 0.0); // …and a clear mind
 		lastDeath.remove(id);
+		showTicks.remove(id);
 
 		// Single-player has one Matrix; drop any stale entries left by old (different-UUID) sessions.
 		MinecraftServer server = level.getServer();
@@ -98,9 +114,12 @@ public final class SnapshotManager {
 		Set<UUID> only = Set.of(keep);
 		snapshots.keySet().retainAll(only);
 		entities.keySet().retainAll(only);
+		containers.keySet().retainAll(only);
 		worldState.keySet().retainAll(only);
 		loops.keySet().retainAll(only);
+		burden.keySet().retainAll(only);
 		lastDeath.keySet().retainAll(only);
+		showTicks.keySet().retainAll(only);
 		pendingLoop.retainAll(only);
 	}
 
@@ -108,9 +127,12 @@ public final class SnapshotManager {
 		UUID id = player.getUUID();
 		snapshots.remove(id);
 		entities.remove(id);
+		containers.remove(id);
 		worldState.remove(id);
 		loops.remove(id);
+		burden.remove(id);
 		lastDeath.remove(id);
+		showTicks.remove(id);
 		pendingLoop.remove(id);
 		BlockJournal.disarm();
 		EntityReviveJournal.disarm();
@@ -212,6 +234,65 @@ public final class SnapshotManager {
 			player.level().sendParticles(ParticleTypes.PORTAL,
 					player.getX(), player.getY() + 1.0, player.getZ(), 2, 0.3, 0.6, 0.3, 0.0);
 		}
+
+		// /matrix show: trace the full Domain outline for a few seconds so you can see its bounds.
+		Integer remaining = showTicks.get(player.getUUID());
+		if (remaining != null && remaining > 0) {
+			if (sameDim && remaining % 3 == 0) {
+				spawnDomainWireframe(player.level(), snap);
+			}
+			int next = remaining - 1;
+			if (next <= 0) {
+				showTicks.remove(player.getUUID());
+			} else {
+				showTicks.put(player.getUUID(), next);
+			}
+		}
+	}
+
+	/** Begin a ~5s render of the full Domain outline. Returns false if there's no Matrix to reveal. */
+	public boolean showBoundary(ServerPlayer player) {
+		if (!snapshots.containsKey(player.getUUID())) {
+			return false;
+		}
+		showTicks.put(player.getUUID(), 100);
+		return true;
+	}
+
+	/** Trace the 12 edges of the Domain cube with END_ROD particles — a clean, visible wireframe. */
+	private static void spawnDomainWireframe(ServerLevel level, PlayerSnapshot snap) {
+		double r = snap.radius;
+		double minX = snap.x - r;
+		double minY = snap.y - r;
+		double minZ = snap.z - r;
+		double maxX = snap.x + r;
+		double maxY = snap.y + r;
+		double maxZ = snap.z + r;
+		// ~24 points per edge regardless of radius, so the outline reads cleanly without flooding.
+		double step = Math.max(1.0, (2.0 * r) / 24.0);
+
+		// Edges running along X (the four (y,z) corners).
+		for (double[] yz : new double[][] { { minY, minZ }, { minY, maxZ }, { maxY, minZ }, { maxY, maxZ } }) {
+			for (double x = minX; x <= maxX; x += step) {
+				edgePoint(level, x, yz[0], yz[1]);
+			}
+		}
+		// Edges running along Y (the four (x,z) corners).
+		for (double[] xz : new double[][] { { minX, minZ }, { minX, maxZ }, { maxX, minZ }, { maxX, maxZ } }) {
+			for (double y = minY; y <= maxY; y += step) {
+				edgePoint(level, xz[0], y, xz[1]);
+			}
+		}
+		// Edges running along Z (the four (x,y) corners).
+		for (double[] xy : new double[][] { { minX, minY }, { minX, maxY }, { maxX, minY }, { maxX, maxY } }) {
+			for (double z = minZ; z <= maxZ; z += step) {
+				edgePoint(level, xy[0], xy[1], z);
+			}
+		}
+	}
+
+	private static void edgePoint(ServerLevel level, double x, double y, double z) {
+		level.sendParticles(ParticleTypes.END_ROD, x, y, z, 1, 0.0, 0.0, 0.0, 0.0);
 	}
 
 	/** Spawn a curtain of particles along the nearest Domain face, so you can see the edge. */
@@ -295,6 +376,12 @@ public final class SnapshotManager {
 		if (cfg.rewindBlocks && server != null) {
 			BlockJournal.restoreAll(server);
 		}
+		if (cfg.rewindContainers) {
+			ContainerSnapshot cont = containers.get(id);
+			if (cont != null) {
+				cont.restore(anchorLevel); // after blocks: the host containers exist again
+			}
+		}
 		if (cfg.rewindEntities) {
 			EntitySnapshot entity = entities.get(id);
 			if (entity != null) {
@@ -310,9 +397,10 @@ public final class SnapshotManager {
 		}
 		snap.restore(player);
 
-		// Tally this return, then exact the (mental) price — which grows with the loop count.
-		int count = loops.merge(id, 1, Integer::sum);
-		applyRewindToll(player, count);
+		// Tally this return, add a death's weight to the mental burden, then exact the price.
+		loops.merge(id, 1, Integer::sum);
+		double load = burden.merge(id, 1.0, Double::sum);
+		applyRewindToll(player, load);
 		if (cfg.xpTollLevels > 0) {
 			player.giveExperienceLevels(-cfg.xpTollLevels);
 		}
@@ -325,23 +413,25 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * The price of the redo is a growing MENTAL burden — faithful to how Aldebaran describes his
-	 * Domain (a mental weight, NOT Subaru's Witch-miasma; and no cap on loops). It scales with how
-	 * many times you've looped THIS Matrix: early deaths only leave you briefly disoriented, but as
-	 * they accumulate the dread (Darkness) sets in — short at first, lengthening each loop.
+	 * The price of the redo is the weight of the MENTAL burden — faithful to how Aldebaran describes
+	 * his Domain (a mental weight, NOT Subaru's Witch-miasma; and no cap on loops). It scales off the
+	 * ACCUMULATED burden, not the raw loop count: each death adds a unit and the burden recovers
+	 * slowly in real time ({@link #decayBurden}). So a panicked flurry of deaths stacks it high —
+	 * disorientation deepens and dread (Darkness) sets in, short at first and lengthening — while
+	 * deaths spaced out by calm, surviving play keep it light.
 	 */
-	private void applyRewindToll(ServerPlayer player, int loopCount) {
+	private void applyRewindToll(ServerPlayer player, double load) {
 		DomainConfig cfg = DomainConfig.get();
 		if (!cfg.rewindToll) {
 			return;
 		}
-		// Disorientation from the first loop on: brief, lengthening a little with the burden (cap 10s).
-		int nauseaSeconds = Math.min(3 + (loopCount - 1), 10);
+		// Disorientation from the first loop on: brief, deepening with the burden (cap 12s).
+		int nauseaSeconds = (int) Math.min(3.0 + (load - 1.0), 12.0);
 		player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaSeconds * 20, 0, false, false, true));
-		// Dread only begins once deaths accumulate, then starts as a flicker and grows (cap 12s).
-		int darknessAfter = Math.max(1, cfg.tollDarknessAfterLoops);
-		if (loopCount >= darknessAfter) {
-			int darknessSeconds = Math.min((loopCount - darknessAfter) * 2 + 2, 12);
+		// Dread only begins once the burden mounts, then starts as a flicker and grows (cap 14s).
+		double darknessAt = Math.max(1, cfg.tollDarknessAfterLoops);
+		if (load >= darknessAt) {
+			int darknessSeconds = (int) Math.min((load - darknessAt) * 2.0 + 2.0, 14.0);
 			player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, darknessSeconds * 20, 0, false, false, true));
 		}
 	}
@@ -364,10 +454,11 @@ public final class SnapshotManager {
 			return "§7No Matrix set. Use §f/matrix set§7 to anchor your Domain.";
 		}
 		int looped = loops.getOrDefault(player.getUUID(), 0);
+		double load = burden.getOrDefault(player.getUUID(), 0.0);
 		return String.format(
-				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d. §f%d§7 loop%s so far.",
+				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d. §f%d§7 loop%s so far. §8(burden %.1f)",
 				snap.x, snap.y, snap.z, snap.dimension.identifier(), snap.radius,
-				looped, looped == 1 ? "" : "s");
+				looped, looped == 1 ? "" : "s", load);
 	}
 
 	/**
@@ -398,8 +489,10 @@ public final class SnapshotManager {
 		}
 		moveEntry(snapshots, from, to);
 		moveEntry(entities, from, to);
+		moveEntry(containers, from, to);
 		moveEntry(worldState, from, to);
 		moveEntry(loops, from, to);
+		moveEntry(burden, from, to);
 		moveEntry(lastDeath, from, to);
 		if (pendingLoop.remove(from)) {
 			pendingLoop.add(to);
@@ -423,8 +516,10 @@ public final class SnapshotManager {
 				UUID id = md.owner();
 				snapshots.put(id, PlayerSnapshot.fromTag(provider, md.player()));
 				entities.put(id, EntitySnapshot.fromTag(provider, md.entities()));
+				containers.put(id, ContainerSnapshot.fromTag(provider, md.containers()));
 				worldState.put(id, WorldStateSnapshot.fromTag(provider, md.world()));
 				loops.put(id, md.loops());
+				burden.put(id, md.burden());
 				BlockJournal.loadFrom(provider, md.journal());
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error(
@@ -443,6 +538,7 @@ public final class SnapshotManager {
 		for (Map.Entry<UUID, PlayerSnapshot> e : snapshots.entrySet()) {
 			UUID id = e.getKey();
 			EntitySnapshot ent = entities.get(id);
+			ContainerSnapshot cont = containers.get(id);
 			WorldStateSnapshot world = worldState.get(id);
 			list.add(new MatrixStore.MatrixData(
 					id,
@@ -450,13 +546,16 @@ public final class SnapshotManager {
 					ent != null ? ent.toTag(provider) : new CompoundTag(),
 					world != null ? world.toTag(provider) : new CompoundTag(),
 					journalTag,
-					loops.getOrDefault(id, 0)));
+					loops.getOrDefault(id, 0),
+					cont != null ? cont.toTag(provider) : new CompoundTag(),
+					burden.getOrDefault(id, 0.0)));
 		}
 		store.set(list);
 	}
 
-	/** Periodic flush (~every 30s while a Matrix is active) for crash/quit safety. */
+	/** Periodic flush (~every 30s while a Matrix is active) for crash/quit safety, plus burden decay. */
 	public void tickPersistence(MinecraftServer server) {
+		decayBurden();
 		if (store == null || snapshots.isEmpty()) {
 			return;
 		}
@@ -464,5 +563,17 @@ public final class SnapshotManager {
 			flushTicks = 0;
 			flush(server.registryAccess());
 		}
+	}
+
+	/** Each tick, ease every Matrix's mental burden back toward zero at the configured rate. */
+	private void decayBurden() {
+		if (burden.isEmpty()) {
+			return;
+		}
+		double perTick = DomainConfig.get().burdenRecoverPerMinute / 1200.0; // 60s * 20 ticks
+		if (perTick <= 0.0) {
+			return;
+		}
+		burden.replaceAll((id, v) -> Math.max(0.0, v - perTick));
 	}
 }

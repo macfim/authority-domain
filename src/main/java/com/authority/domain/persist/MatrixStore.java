@@ -22,17 +22,19 @@ import net.minecraft.world.level.saveddata.SavedDataType;
  */
 public final class MatrixStore extends SavedData {
 
-	/** One player's serialized Matrix: the four snapshot tags + loop count + the owning player UUID. */
+	/** One player's serialized Matrix: the snapshot tags + loop count + mental burden + owning UUID. */
 	public record MatrixData(UUID owner, CompoundTag player, CompoundTag entities, CompoundTag world,
-			CompoundTag journal, int loops) {
+			CompoundTag journal, int loops, CompoundTag containers, double burden) {
 		static final Codec<MatrixData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				UUIDUtil.STRING_CODEC.fieldOf("owner").forGetter(MatrixData::owner),
 				CompoundTag.CODEC.fieldOf("player").forGetter(MatrixData::player),
 				CompoundTag.CODEC.fieldOf("entities").forGetter(MatrixData::entities),
 				CompoundTag.CODEC.fieldOf("world").forGetter(MatrixData::world),
 				CompoundTag.CODEC.fieldOf("journal").forGetter(MatrixData::journal),
-				// optionalFieldOf keeps older saves (written before loops existed) loadable.
-				Codec.INT.optionalFieldOf("loops", 0).forGetter(MatrixData::loops))
+				// optionalFieldOf keeps older saves (written before these fields existed) loadable.
+				Codec.INT.optionalFieldOf("loops", 0).forGetter(MatrixData::loops),
+				CompoundTag.CODEC.optionalFieldOf("containers", new CompoundTag()).forGetter(MatrixData::containers),
+				Codec.DOUBLE.optionalFieldOf("burden", 0.0).forGetter(MatrixData::burden))
 				.apply(instance, MatrixData::new));
 	}
 

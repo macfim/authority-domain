@@ -545,6 +545,18 @@ public final class SnapshotManager {
 	 * count and burden survive a single bad layer.
 	 */
 	public void bindStore(MatrixStore store, HolderLookup.Provider provider) {
+		// This manager is a static singleton that survives switching single-player worlds within one
+		// game session, so wipe every in-memory + static field from the PREVIOUS world before loading
+		// this one. Without this, burden (and matrices, and the journals) leak across worlds — e.g. a
+		// burden built up in world A would still be there on a fresh world B. Each world's saved data is
+		// then loaded fresh from its own MatrixStore below.
+		matrices.clear();
+		burden.clear();
+		flushTicks = 0;
+		BlockJournal.disarm();
+		EntityReviveJournal.disarm();
+		SpawnJournal.disarm();
+
 		this.store = store;
 		List<MatrixStore.MatrixData> saved = store.matrices();
 		if (saved.size() > 1) {

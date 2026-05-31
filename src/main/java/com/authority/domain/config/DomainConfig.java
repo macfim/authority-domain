@@ -93,11 +93,13 @@ public final class DomainConfig {
 	/** Immersive "spoken word" flavour text on /matrix set and the loop whisper. */
 	public boolean flavorText = true;
 
-	// --- Burden visibility (a felt, on-screen mental weight) ---
-	/** Show a boss-bar burden meter (loop count + burden) while a Matrix is armed. */
-	public boolean burdenBar = true;
-	/** Burden value at which the meter reads full. */
-	public double burdenBarScale = 10.0;
+	// --- Achievements ---
+	/** On a loop, revoke any advancement earned since the Matrix was set (the redo rewinds them too). */
+	public boolean rewindAdvancements = true;
+
+	// --- HUD ---
+	/** Briefly show the loop count above the hotbar after each loop. Short and unobtrusive. */
+	public boolean showLoopCount = true;
 
 	// --- Loop memory ---
 	/** Remember recent loops (death cause + burden) for /matrix history. In-memory; resets on relog. */

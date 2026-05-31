@@ -19,10 +19,8 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.BossEvent;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -34,9 +32,9 @@ import net.minecraft.world.phys.AABB;
  * moment, with a configurable toll for each forced redo.
  *
  * <p>All per-Matrix state lives in one {@link Matrix} object per player (a single {@code Map<UUID,
- * Matrix>}), with two deliberate exceptions kept as their own maps: the accumulating {@code burden},
- * which outlives the Matrix (only real time eases it), and the boundary/difficulty visuals and mob
- * empowerment, which are stateless and delegated to {@link DomainRenderer} / {@link WorldDifficulty}.
+ * Matrix>}). The accumulating {@code burden} is the one exception, kept in its own map because it
+ * outlives the Matrix (only real time eases it). Boundary visuals and mob difficulty are stateless,
+ * delegated to {@link DomainRenderer} / {@link WorldDifficulty}.
  */
 public final class SnapshotManager {
 	/** Built-in default Domain radius (the leash half-extent); overridden by config + /matrix radius. */
@@ -80,13 +78,13 @@ public final class SnapshotManager {
 		if (cfg.rewindTime || cfg.rewindWeather) {
 			m.world = WorldStateSnapshot.capture(level);
 		}
+		if (cfg.rewindAdvancements) {
+			m.advancements = AdvancementSnapshot.capture(player);
+		}
 		m.loops = 0; // a fresh anchor starts a fresh loop count
 		burden.putIfAbsent(id, 0.0); // …but the mental burden carries over — only real time eases it
 
-		Matrix old = matrices.put(id, m);
-		if (old != null) {
-			dropBossBar(old); // re-anchoring: retire the previous meter before showing the new one
-		}
+		matrices.put(id, m);
 
 		// Single-player has one Matrix; drop any stale entries left by old (different-UUID) sessions.
 		MinecraftServer server = level.getServer();
@@ -97,17 +95,11 @@ public final class SnapshotManager {
 		// Begin journaling block changes (every dimension) and entity deaths until the loop or clear.
 		BlockJournal.arm();
 		EntityReviveJournal.arm();
-		updateBurdenBar(player, id, m);
 		flush(level.registryAccess());
 	}
 
 	/** Single-player: collapse the per-player state down to just this one Matrix. */
 	private void retainOnly(UUID keep) {
-		for (Map.Entry<UUID, Matrix> e : matrices.entrySet()) {
-			if (!e.getKey().equals(keep)) {
-				dropBossBar(e.getValue());
-			}
-		}
 		Set<UUID> only = Set.of(keep);
 		matrices.keySet().retainAll(only);
 		burden.keySet().retainAll(only);
@@ -115,10 +107,7 @@ public final class SnapshotManager {
 
 	public void clear(ServerPlayer player) {
 		UUID id = player.getUUID();
-		Matrix m = matrices.remove(id);
-		if (m != null) {
-			dropBossBar(m);
-		}
+		matrices.remove(id);
 		// burden is NOT cleared — the mental weight outlives the Matrix and only eases with real time
 		// (see decayBurden). Collapsing or re-anchoring your Domain doesn't wipe the toll you've built up.
 		BlockJournal.disarm();
@@ -201,8 +190,8 @@ public final class SnapshotManager {
 
 	/**
 	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse), render the
-	 * boundary as you near the edge, drive /matrix show, empower the foes you anchored on, surface a
-	 * full-journal warning, and keep the burden meter current.
+	 * boundary as you near the edge, drive /matrix show, empower the foes you anchored on, and surface a
+	 * full-journal warning.
 	 */
 	public void tickBoundary(ServerPlayer player) {
 		UUID id = player.getUUID();
@@ -250,11 +239,6 @@ public final class SnapshotManager {
 		// The change-log is full: tell the player in-game (not just the server log) so they re-anchor.
 		if (BlockJournal.isCapReached() && player.tickCount % 40 == 0) {
 			player.sendSystemMessage(Component.translatable("authority_domain.journal_full"), true);
-		}
-
-		// The meter only decays slowly, so a 4 Hz refresh is smooth and keeps boss-bar packets cheap.
-		if (player.tickCount % 5 == 0) {
-			updateBurdenBar(player, id, m);
 		}
 	}
 
@@ -360,6 +344,13 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Time/weather restore failed; continuing the loop.", ex);
 			}
 		}
+		if (cfg.rewindAdvancements && m.advancements != null) {
+			try {
+				m.advancements.restore(player); // revoke any advancement earned since the Matrix was set
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Advancement restore failed; continuing the loop.", ex);
+			}
+		}
 		// The player restore is the one phase that MUST land — wrap it too, but it is last so nothing
 		// it could throw can strand the world half-rewound.
 		try {
@@ -377,10 +368,10 @@ public final class SnapshotManager {
 		}
 		DomainRenderer.loopCue(player, load);
 		recordHistory(m, anchorLevel, load, cfg);
-		updateBurdenBar(player, id, m);
 
-		if (m.lastDeath != null && cfg.rememberDeathCause) {
-			player.sendSystemMessage(Component.translatable("authority_domain.remember", m.lastDeath), true);
+		// A short actionbar line — the loop count in the corner of your eye, nothing more.
+		if (cfg.showLoopCount) {
+			player.sendSystemMessage(Component.translatable("authority_domain.loops", m.loops), true);
 		}
 	}
 
@@ -436,82 +427,29 @@ public final class SnapshotManager {
 		}
 	}
 
-	// ---- burden meter ---------------------------------------------------------------------
-
-	/** Create/update or tear down the on-screen burden meter for this Matrix per config. */
-	private void updateBurdenBar(ServerPlayer player, UUID id, Matrix m) {
-		DomainConfig cfg = DomainConfig.get();
-		if (!cfg.burdenBar) {
-			dropBossBar(m);
-			return;
-		}
-		double load = burden.getOrDefault(id, 0.0);
-		double scale = Math.max(0.1, cfg.burdenBarScale);
-		if (m.bossBar == null) {
-			m.bossBar = new ServerBossEvent(player.getUUID(), barName(m.loops, load),
-					burdenColor(load, scale), BossEvent.BossBarOverlay.PROGRESS);
-		}
-		if (!m.bossBar.getPlayers().contains(player)) {
-			m.bossBar.addPlayer(player);
-		}
-		m.bossBar.setName(barName(m.loops, load));
-		m.bossBar.setColor(burdenColor(load, scale));
-		m.bossBar.setProgress((float) Math.min(1.0, load / scale));
-		m.bossBar.setVisible(true);
-	}
-
-	private static Component barName(int loops, double load) {
-		// Numbers are pre-formatted and passed as args so the layout/colour lives in the lang file.
-		return Component.translatable("authority_domain.bar.name", loops, String.format("%.1f", load));
-	}
-
-	private static BossEvent.BossBarColor burdenColor(double load, double scale) {
-		double frac = load / scale;
-		if (frac < 0.4) {
-			return BossEvent.BossBarColor.GREEN;
-		}
-		if (frac < 0.75) {
-			return BossEvent.BossBarColor.YELLOW;
-		}
-		return BossEvent.BossBarColor.RED;
-	}
-
-	private static void dropBossBar(Matrix m) {
-		if (m.bossBar != null) {
-			m.bossBar.removeAllPlayers();
-			m.bossBar.setVisible(false);
-			m.bossBar = null;
-		}
-	}
-
 	// ---- status / history -----------------------------------------------------------------
 
+	/** Short status: position, loops, burden — one line. */
 	public String status(ServerPlayer player) {
 		Matrix m = matrices.get(player.getUUID());
 		if (m == null) {
-			return "§7No Matrix set. Use §f/matrix set§7 to anchor your Domain.";
+			return "§7No Matrix.";
 		}
 		PlayerSnapshot snap = m.player;
 		double load = burden.getOrDefault(player.getUUID(), 0.0);
-		return String.format(
-				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d. §f%d§7 loop%s so far. §8(burden %.1f)",
-				snap.x, snap.y, snap.z, snap.dimension.identifier(), snap.radius,
-				m.loops, m.loops == 1 ? "" : "s", load);
+		return String.format("§dMatrix §7[%.0f %.0f %.0f] r%d · loops §f%d §7· burden §f%.1f",
+				snap.x, snap.y, snap.z, snap.radius, m.loops, load);
 	}
 
-	/** The player's remembered loops, newest last — their "memory" of how they keep dying. */
+	/** The player's remembered loops, newest last — kept terse. */
 	public String history(ServerPlayer player) {
 		Matrix m = matrices.get(player.getUUID());
-		if (m == null) {
-			return "§7No Matrix set — no loops to remember.";
+		if (m == null || m.history.isEmpty()) {
+			return "§7No loops yet.";
 		}
-		if (m.history.isEmpty()) {
-			return "§7You haven't been returned yet — no loops to remember.";
-		}
-		StringBuilder sb = new StringBuilder("§dYour remembered loops:");
+		StringBuilder sb = new StringBuilder("§dLoops:");
 		for (LoopRecord r : m.history) {
-			sb.append(String.format("\n§7 Loop §f%d§7 — Day §f%d§7, burden §f%.1f§7: §8%s",
-					r.loopNumber(), r.day(), r.burden(), r.cause()));
+			sb.append(String.format("\n§7#%d d%d b%.1f §8%s", r.loopNumber(), r.day(), r.burden(), r.cause()));
 		}
 		return sb.toString();
 	}
@@ -555,7 +493,6 @@ public final class SnapshotManager {
 		}
 		Matrix m = matrices.remove(from);
 		if (m != null) {
-			dropBossBar(m); // the meter re-binds to the new player on the next tick
 			matrices.put(to, m);
 		}
 		Double b = burden.remove(from);
@@ -611,6 +548,11 @@ public final class SnapshotManager {
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] World layer for Matrix {} dropped (corrupt).", id, ex);
 			}
+			try {
+				m.advancements = AdvancementSnapshot.fromTag(provider, md.advancements());
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Advancement layer for Matrix {} dropped (corrupt).", id, ex);
+			}
 			m.loops = md.loops();
 			burden.put(id, md.burden());
 			try {
@@ -641,6 +583,7 @@ public final class SnapshotManager {
 					m.loops,
 					m.containers != null ? m.containers.toTag(provider) : new CompoundTag(),
 					burden.getOrDefault(id, 0.0),
+					m.advancements != null ? m.advancements.toTag(provider) : new CompoundTag(),
 					MatrixStore.CURRENT_SCHEMA));
 		}
 		store.set(list);

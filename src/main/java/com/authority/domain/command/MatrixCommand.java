@@ -162,8 +162,8 @@ public final class MatrixCommand {
 				case "loopcueheartbeat" -> c.loopCueHeartbeat = parseBool(value);
 				case "flavortext" -> c.flavorText = parseBool(value);
 				case "deathmemory" -> c.rememberDeathCause = parseBool(value);
-				case "burdenbar" -> c.burdenBar = parseBool(value);
-				case "burdenbarscale" -> c.burdenBarScale = Math.max(0.1, Double.parseDouble(value));
+				case "showloopcount" -> c.showLoopCount = parseBool(value);
+				case "rewindadvancements" -> c.rewindAdvancements = parseBool(value);
 				case "loophistory" -> c.loopHistory = parseBool(value);
 				case "loophistorymax" -> c.loopHistoryMax = Math.max(1, Math.min(200, Integer.parseInt(value)));
 				case "reviveplayerkills" -> c.reviveOnlyPlayerKills = parseBool(value);
@@ -206,7 +206,7 @@ public final class MatrixCommand {
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7loopCue=§f" + c.loopCue + " §7loopCueHeartbeat=§f" + c.loopCueHeartbeat
 				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause + "\n"
-				+ "§7 burdenBar=§f" + c.burdenBar + " §7burdenBarScale=§f" + c.burdenBarScale
+				+ "§7 showLoopCount=§f" + c.showLoopCount + " §7rewindAdvancements=§f" + c.rewindAdvancements
 				+ " §7loopHistory=§f" + c.loopHistory + " §7loopHistoryMax=§f" + c.loopHistoryMax
 				+ " §7radius=§f" + c.defaultRadius + "\n"
 				+ "§7 revivePlayerKills=§f" + c.reviveOnlyPlayerKills + " §7reviveCap=§f" + c.reviveJournalCap

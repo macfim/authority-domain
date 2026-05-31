@@ -341,6 +341,18 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity restore failed; continuing the loop.", ex);
 			}
 		}
+		// Make the foes forget: clear the mind of any mob still hunting you, including a border
+		// straggler the cube snapshot can't cover (it sat outside the Domain when the Matrix was set).
+		// Independent of rewindEntities — it's a mind reset, not a position rewind.
+		if (cfg.pacifyHuntersOnLoop) {
+			try {
+				AABB region = domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius)
+						.inflate(Math.max(0, cfg.pacifyHuntersMargin));
+				EntitySnapshot.pacifyHunters(anchorLevel, region, player);
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Pacifying hunters failed; continuing the loop.", ex);
+			}
+		}
 		if (m.world != null && (cfg.rewindTime || cfg.rewindWeather)) {
 			try {
 				m.world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);

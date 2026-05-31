@@ -72,6 +72,15 @@ public final class DomainConfig {
 	/** Cap on creatures the revive journal tracks per loop (memory + mass-revive guard). */
 	public int reviveJournalCap = 256;
 
+	/**
+	 * On a loop, clear the target/anger/navigation of any mob still hunting you — even the foe that
+	 * lured you to the Domain's edge and killed you from just outside the cube (which the cube snapshot
+	 * can't reset). The rewind makes your foes forget the life that ended, instead of chasing a ghost.
+	 */
+	public boolean pacifyHuntersOnLoop = true;
+	/** How far beyond the Domain edge to also pacify hunters, so a border straggler is caught. */
+	public int pacifyHuntersMargin = 32;
+
 	// --- Feedback / immersion ---
 	public boolean rememberDeathCause = true;
 	public boolean boundaryParticles = true;

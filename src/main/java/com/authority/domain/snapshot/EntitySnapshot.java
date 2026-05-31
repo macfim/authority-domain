@@ -15,15 +15,19 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.NeutralMob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Snapshot of every non-player entity in the Domain cube (mobs, dropped items, item frames,
@@ -171,6 +175,32 @@ public final class EntitySnapshot {
 						"[Authority: Domain] Refused to re-add entity stack {} (UUID still present?)",
 						root.getUUID());
 				root.discard();
+			}
+		}
+	}
+
+	/**
+	 * The Domain's rewind makes your foes forget the life that just ended: clear the target, anger and
+	 * navigation of any mob in {@code region} still hunting {@code player}, and kill its momentum so it
+	 * stops mid-stride. This catches the foe that lured you to the Domain's edge and killed you there —
+	 * a mob that sat just <em>outside</em> the cube when the Matrix was set, so it is neither in the
+	 * cube snapshot (never captured) nor in the revive journal (it's alive, not dead). Without this its
+	 * mind survives the loop and it keeps chasing a death that no longer happened.
+	 *
+	 * <p>Mobs recreated from the cube snapshot are already calm (rebuilt from set-time NBT); running
+	 * over the cube too is harmless belt-and-suspenders.
+	 */
+	public static void pacifyHunters(ServerLevel level, AABB region, ServerPlayer player) {
+		for (Mob mob : level.getEntitiesOfClass(Mob.class, region, Mob::isAlive)) {
+			if (mob.getTarget() != player) {
+				continue; // only the foes actually locked onto you — leave ambient mobs alone
+			}
+			mob.setTarget(null);
+			mob.setAggressive(false);
+			mob.getNavigation().stop();
+			mob.setDeltaMovement(Vec3.ZERO);
+			if (mob instanceof NeutralMob neutral) {
+				neutral.stopBeingAngry(); // zombified piglin / wolf / bee / enderman: drop persistent anger
 			}
 		}
 	}

@@ -25,9 +25,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -240,6 +245,142 @@ public final class SnapshotManager {
 				showTicks.put(player.getUUID(), next);
 			}
 		}
+
+		// The Domain is a trial: while you stand inside it, empower its mobs and conjure fresh threats.
+		if (sameDim) {
+			tickDomainTrial(player, snap, cfg);
+		}
+	}
+
+	/**
+	 * The roster of threats the Domain conjures inside its bounds (all daylight-safe under the dark gate).
+	 * Creepers are left out by default — they crater the base on a run you survive, and the rewind only
+	 * undoes that if a loop actually fires — and rejoin the pool via {@code trialAllowCreepers}.
+	 */
+	private static final List<EntityType<? extends Monster>> TRIAL_MOBS = List.of(
+			EntityType.ZOMBIE, EntityType.SKELETON, EntityType.SPIDER, EntityType.WITCH);
+
+	/**
+	 * The Domain as a proving ground: while a Matrix is armed and you stand inside it, every hostile in
+	 * the cube is empowered and a fresh threat is conjured — but only where it's dark enough for a
+	 * natural spawn, so a lit refuge stays safe and nothing burns in daylight. This is what gives the
+	 * loop its stakes: you anchor a Matrix to attempt something that should kill you, and the rewind
+	 * lets you keep trying.
+	 *
+	 * <p>The rewind leaves nothing behind: conjured mobs still in the cube are removed by the entity
+	 * rewind, ones you killed are tagged so {@link EntityReviveJournal} never resurrects them, and the
+	 * buffs are short and re-applied each scan so a mob that strays out of the Domain sheds them within
+	 * seconds. Because that cleanup rides on the entity rewind, the trial only runs when
+	 * {@code rewindEntities} is on. Runs every 40 ticks (~2s).
+	 */
+	private void tickDomainTrial(ServerPlayer player, PlayerSnapshot snap, DomainConfig cfg) {
+		if (!cfg.domainTrial || (!cfg.trialStrongerMobs && !cfg.trialExtraSpawns)) {
+			return;
+		}
+		if (!cfg.rewindEntities) {
+			return; // the trial conjures mobs; without the entity rewind, a loop wouldn't wipe them
+		}
+		if (player.tickCount % 40 != 0) {
+			return;
+		}
+		ServerLevel level = player.level();
+		AABB cube = domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius);
+		List<Monster> mobs = level.getEntitiesOfClass(Monster.class, cube, Monster::isAlive);
+
+		if (cfg.trialStrongerMobs) {
+			for (Monster mob : mobs) {
+				empower(mob, cfg.trialMobStrength);
+			}
+		}
+		if (cfg.trialExtraSpawns && mobs.size() < cfg.trialMaxMobs) {
+			Monster spawned = conjureThreat(level, player, snap);
+			if (spawned != null && cfg.trialStrongerMobs) {
+				empower(spawned, cfg.trialMobStrength);
+			}
+		}
+	}
+
+	/**
+	 * Empower a Domain mob: Strength (harder hits), Speed (harder to flee), and Health Boost (tankier),
+	 * scaled by {@code tier} and clamped so no config value can make a mob unsurvivable. The buffs are
+	 * short and re-applied on every scan while the mob is inside the Domain, so one that strays out
+	 * sheds them within seconds and never carries Domain power past a loop. No particles — a felt
+	 * difficulty, not a visual one.
+	 */
+	private static void empower(Monster mob, int tier) {
+		int amp = Math.min(tier - 1, 4);
+		if (amp < 0) {
+			return;
+		}
+		int dur = 100; // ~5s: comfortably longer than the 40-tick (2s) scan that refreshes it
+		boolean fresh = !mob.hasEffect(MobEffects.HEALTH_BOOST);
+		mob.addEffect(new MobEffectInstance(MobEffects.STRENGTH, dur, amp, false, false, false));
+		mob.addEffect(new MobEffectInstance(MobEffects.SPEED, dur, amp, false, false, false));
+		mob.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, dur, amp, false, false, false));
+		if (fresh) {
+			mob.setHealth(mob.getMaxHealth()); // fill the new bonus hearts once, not every scan
+		}
+	}
+
+	/**
+	 * Try to conjure one fresh hostile inside the Domain — near the player but at least ~6 blocks off, on
+	 * a solid floor with head-room, in a spot dark enough for a natural spawn. The search window scales
+	 * with the Domain radius so small Domains still get threats, and the mob is tagged so the revive
+	 * journal won't resurrect it after a loop. Returns the mob, or null if no valid spot turned up.
+	 */
+	private Monster conjureThreat(ServerLevel level, ServerPlayer player, PlayerSnapshot snap) {
+		RandomSource rng = level.getRandom();
+		BlockPos origin = player.blockPosition();
+		int r = snap.radius;
+		int range = Math.max(6, Math.min(20, r)); // keep the ~6-block min distance feasible at small radii
+		for (int attempt = 0; attempt < 8; attempt++) {
+			int dx = rng.nextInt(range * 2 + 1) - range;
+			int dz = rng.nextInt(range * 2 + 1) - range;
+			if (dx * dx + dz * dz < 36) {
+				continue; // keep them at least ~6 blocks away
+			}
+			int bx = origin.getX() + dx;
+			int bz = origin.getZ() + dz;
+			if (Math.abs(bx - snap.x) > r || Math.abs(bz - snap.z) > r) {
+				continue; // stay inside the Domain cube
+			}
+			for (int dy = 1; dy >= -4; dy--) {
+				int by = origin.getY() + dy;
+				if (Math.abs(by - snap.y) > r) {
+					continue;
+				}
+				BlockPos spot = new BlockPos(bx, by, bz);
+				if (isSpawnable(level, spot)) {
+					Monster mob = pickTrialMob(rng).spawn(level, spot, EntitySpawnReason.EVENT);
+					if (mob != null) {
+						mob.addTag(EntityReviveJournal.TRIAL_TAG);
+					}
+					return mob;
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Pick a threat from the roster; creepers join the pool only when {@code trialAllowCreepers} is on. */
+	private static EntityType<? extends Monster> pickTrialMob(RandomSource rng) {
+		int bound = TRIAL_MOBS.size() + (DomainConfig.get().trialAllowCreepers ? 1 : 0);
+		int idx = rng.nextInt(bound);
+		return idx < TRIAL_MOBS.size() ? TRIAL_MOBS.get(idx) : EntityType.CREEPER;
+	}
+
+	/** A spot a mob can stand in: clear body + head, solid floor, no fluid, and dark enough to spawn. */
+	private static boolean isSpawnable(ServerLevel level, BlockPos spot) {
+		BlockState body = level.getBlockState(spot);
+		BlockState head = level.getBlockState(spot.above());
+		BlockState floor = level.getBlockState(spot.below());
+		if (body.blocksMotion() || head.blocksMotion() || !floor.blocksMotion()) {
+			return false;
+		}
+		if (!body.getFluidState().isEmpty() || !head.getFluidState().isEmpty()) {
+			return false;
+		}
+		return level.getMaxLocalRawBrightness(spot) <= 7;
 	}
 
 	/** Begin a ~5s render of the full Domain outline. Returns false if there's no Matrix to reveal. */

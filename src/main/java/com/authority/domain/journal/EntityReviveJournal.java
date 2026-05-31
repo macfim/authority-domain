@@ -36,6 +36,9 @@ public final class EntityReviveJournal {
 	private static final Map<UUID, Dead> DEAD = new HashMap<>();
 	private static boolean active = false;
 
+	/** Scoreboard tag on a Domain-trial conjured mob, so we never journal it for revival. */
+	public static final String TRIAL_TAG = "authority_domain_trial";
+
 	private EntityReviveJournal() {
 	}
 
@@ -57,6 +60,9 @@ public final class EntityReviveJournal {
 	public static void recordDeath(LivingEntity entity) {
 		if (!active || entity instanceof Player) {
 			return;
+		}
+		if (entity.entityTags().contains(TRIAL_TAG)) {
+			return; // a Domain-trial conjured mob — it never existed at capture, so never revive it
 		}
 		if (!(entity.level() instanceof ServerLevel serverLevel)) {
 			return;

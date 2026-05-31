@@ -73,13 +73,29 @@ public final class DomainConfig {
 	public int reviveJournalCap = 256;
 
 	/**
-	 * On a loop, clear the target/anger/navigation of any mob still hunting you — even the foe that
-	 * lured you to the Domain's edge and killed you from just outside the cube (which the cube snapshot
-	 * can't reset). The rewind makes your foes forget the life that ended, instead of chasing a ghost.
+	 * On a loop, clear the target/anger/navigation (and restore full health) of any mob still hunting
+	 * you — even the foe that lured you to the Domain's edge and killed you from just outside the cube
+	 * (which the cube snapshot can't reset). The rewind makes your foes forget the life that ended.
 	 */
 	public boolean pacifyHuntersOnLoop = true;
 	/** How far beyond the Domain edge to also pacify hunters, so a border straggler is caught. */
 	public int pacifyHuntersMargin = 32;
+
+	// --- Completeness: more of "you" and the world that the loop now rewinds ---
+	/** Clear item-use cooldowns (ender pearl / chorus / shield / goat horn) on a loop. */
+	public boolean resetItemCooldowns = true;
+	/** Restore game mode + flight/build abilities to their set-time values on a loop. */
+	public boolean rewindGameMode = true;
+	/** Re-mount the vehicle (horse/boat/minecart) you anchored on, after the loop. */
+	public boolean rewindMount = true;
+	/** Stop any raid that started during the loop when rewinding. */
+	public boolean rewindRaids = true;
+	/**
+	 * On a loop, remove entities that came into being while armed — loot/XP dropped outside the cube
+	 * and mobs that spawned outside it — so kills far from the anchor can't dupe loot and a spawner farm
+	 * by your Matrix doesn't pile up across redos. Tags entities on spawn, sweeps the tagged ones.
+	 */
+	public boolean pruneSpawnedEntities = true;
 
 	// --- Feedback / immersion ---
 	public boolean rememberDeathCause = true;

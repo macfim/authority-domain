@@ -5,22 +5,29 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
+import com.authority.domain.config.DomainConfig;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.inventory.PlayerEnderChestContainer;
+import net.minecraft.world.item.ItemCooldowns;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -61,6 +68,21 @@ public final class PlayerSnapshot {
 	private final List<MobEffectInstance> effects;
 	/** Fall distance already accumulated when the Matrix was set — restored so a looped fall keeps it. */
 	private final double fallDistance;
+
+	// State added in the loop-completeness pass. Set post-construction (in capture/fromTag) rather than
+	// threaded through the already-large constructor, to keep that signature readable.
+	/** Active hotbar slot index, so you loop back holding the same item. */
+	private int selectedSlot;
+	/** Game mode at set-time, so a mid-loop /gamemode is undone. */
+	private GameType gameMode = GameType.SURVIVAL;
+	/** The five ability flags (fly/mayfly/invuln/instabuild/maybuild) at set-time. */
+	private boolean abInvulnerable;
+	private boolean abFlying;
+	private boolean abMayfly;
+	private boolean abInstabuild;
+	private boolean abMayBuild;
+	/** UUID of the vehicle ridden at set-time (null if none), to re-mount after the loop. */
+	private UUID vehicleUuid;
 
 	private PlayerSnapshot(ResourceKey<Level> dimension, double x, double y, double z, float yaw,
 			float pitch, int radius, float health, int xpLevel, int xpTotal, float xpProgress,
@@ -115,7 +137,7 @@ public final class PlayerSnapshot {
 
 		FoodData food = player.getFoodData();
 
-		return new PlayerSnapshot(
+		PlayerSnapshot snap = new PlayerSnapshot(
 				level.dimension(),
 				player.getX(), player.getY(), player.getZ(),
 				player.getYRot(), player.getXRot(),
@@ -125,6 +147,19 @@ public final class PlayerSnapshot {
 				food.getFoodLevel(), food.getSaturationLevel(),
 				inventory, armor, enderChest, effects,
 				player.fallDistance);
+
+		// Extra state (set post-construction).
+		snap.selectedSlot = inv.getSelectedSlot();
+		snap.gameMode = player.gameMode.getGameModeForPlayer();
+		Abilities ab = player.getAbilities();
+		snap.abInvulnerable = ab.invulnerable;
+		snap.abFlying = ab.flying;
+		snap.abMayfly = ab.mayfly;
+		snap.abInstabuild = ab.instabuild;
+		snap.abMayBuild = ab.mayBuild;
+		Entity vehicle = player.getVehicle();
+		snap.vehicleUuid = vehicle != null ? vehicle.getUUID() : null;
+		return snap;
 	}
 
 	/** Loop the player back to this Matrix, restoring their full state. */
@@ -151,6 +186,7 @@ public final class PlayerSnapshot {
 		for (int i = 0; i < slots; i++) {
 			inv.setItem(i, inventory.get(i).copy());
 		}
+		inv.setSelectedSlot(selectedSlot); // loop back holding the same item
 
 		// Worn armor.
 		for (Map.Entry<EquipmentSlot, ItemStack> entry : armor.entrySet()) {
@@ -170,6 +206,18 @@ public final class PlayerSnapshot {
 			player.addEffect(new MobEffectInstance(effect));
 		}
 
+		// Game mode + abilities: undo a mid-loop /gamemode or granted flight.
+		if (DomainConfig.get().rewindGameMode) {
+			player.setGameMode(gameMode);
+			Abilities ab = player.getAbilities();
+			ab.invulnerable = abInvulnerable;
+			ab.flying = abFlying;
+			ab.mayfly = abMayfly;
+			ab.instabuild = abInstabuild;
+			ab.mayBuild = abMayBuild;
+			player.onUpdateAbilities(); // resync the client
+		}
+
 		// Reset every lingering action/physics/combat state (fire, eating, riding, momentum,
 		// absorption, stuck arrows, hurt/death timers, ...). After teleport + effects.
 		resetTransientState(player);
@@ -178,6 +226,16 @@ public final class PlayerSnapshot {
 		// set (resetTransientState zeroed it). So if you set the Matrix 150 blocks into a 200-block
 		// drop, looping back still lands for the FULL 200 blocks — not just the 50 below the Matrix.
 		player.fallDistance = fallDistance;
+
+		// Re-mount the vehicle you anchored on. resetTransientState above dismounted you, and the
+		// EntitySnapshot layer (which ran before the player restore) re-created the vehicle with its
+		// original UUID, so look it up and climb back on. Best-effort: silently skips if it's gone.
+		if (DomainConfig.get().rewindMount && vehicleUuid != null) {
+			Entity vehicle = level.getEntity(vehicleUuid);
+			if (vehicle != null && !vehicle.isRemoved()) {
+				player.startRiding(vehicle); // you rode it at set-time, so the un-forced mount succeeds
+			}
+		}
 
 		// Push the restored state to the client. resetSentInfo() resends health/food, but in
 		// 26.1 it does NOT resend experience, so the XP packet is sent explicitly.
@@ -241,6 +299,24 @@ public final class PlayerSnapshot {
 		player.onLeaveCombat();
 		player.setPortalCooldown(0);
 		player.portalProcess = null;
+
+		// Clear item-use cooldowns so a redo doesn't inherit a cooldown from a life that no longer
+		// happened (ender pearl / chorus fruit / shield / goat horn). ItemCooldowns has no bulk reset,
+		// so clear by the cooldown group of every item the player holds — the whole re-usable surface.
+		if (DomainConfig.get().resetItemCooldowns) {
+			ItemCooldowns cooldowns = player.getCooldowns();
+			Inventory inv = player.getInventory();
+			for (int i = 0; i < inv.getContainerSize(); i++) {
+				ItemStack stack = inv.getItem(i);
+				if (stack.isEmpty()) {
+					continue;
+				}
+				Identifier group = cooldowns.getCooldownGroup(stack);
+				if (group != null) {
+					cooldowns.removeCooldown(group);
+				}
+			}
+		}
 	}
 
 	// ---- persistence ----------------------------------------------------------------------
@@ -263,6 +339,16 @@ public final class PlayerSnapshot {
 			out.putInt("food", foodLevel);
 			out.putFloat("saturation", saturation);
 			out.putDouble("fallDistance", fallDistance);
+			out.putInt("selectedSlot", selectedSlot);
+			out.putInt("gameMode", gameMode.getId());
+			out.putBoolean("abInvulnerable", abInvulnerable);
+			out.putBoolean("abFlying", abFlying);
+			out.putBoolean("abMayfly", abMayfly);
+			out.putBoolean("abInstabuild", abInstabuild);
+			out.putBoolean("abMayBuild", abMayBuild);
+			if (vehicleUuid != null) {
+				out.putString("vehicle", vehicleUuid.toString());
+			}
 			out.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), inventory);
 			List<ItemStack> armorList = new ArrayList<>();
 			for (EquipmentSlot slot : ARMOR_SLOTS) {
@@ -306,9 +392,25 @@ public final class PlayerSnapshot {
 					new ArrayList<>(in.read("enderChest", ItemStack.OPTIONAL_CODEC.listOf()).orElse(List.of()));
 			List<MobEffectInstance> effects =
 					new ArrayList<>(in.read("effects", MobEffectInstance.CODEC.listOf()).orElse(List.of()));
-			return new PlayerSnapshot(dimension, x, y, z, yaw, pitch, radius, health,
+			PlayerSnapshot snap = new PlayerSnapshot(dimension, x, y, z, yaw, pitch, radius, health,
 					xpLevel, xpTotal, xpProgress, food, saturation, inventory, armor, enderChest, effects,
 					fallDistance);
+			snap.selectedSlot = in.getIntOr("selectedSlot", 0);
+			snap.gameMode = GameType.byId(in.getIntOr("gameMode", GameType.SURVIVAL.getId()));
+			snap.abInvulnerable = in.getBooleanOr("abInvulnerable", false);
+			snap.abFlying = in.getBooleanOr("abFlying", false);
+			snap.abMayfly = in.getBooleanOr("abMayfly", false);
+			snap.abInstabuild = in.getBooleanOr("abInstabuild", false);
+			snap.abMayBuild = in.getBooleanOr("abMayBuild", true);
+			String veh = in.getStringOr("vehicle", "");
+			if (!veh.isEmpty()) {
+				try {
+					snap.vehicleUuid = UUID.fromString(veh);
+				} catch (IllegalArgumentException ignored) {
+					// a malformed vehicle UUID just means no re-mount; not worth failing the load
+				}
+			}
+			return snap;
 		}
 	}
 }

@@ -11,6 +11,7 @@ import com.authority.domain.AuthorityDomain;
 import com.authority.domain.config.DomainConfig;
 import com.authority.domain.journal.BlockJournal;
 import com.authority.domain.journal.EntityReviveJournal;
+import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.persist.MatrixStore;
 import com.authority.domain.world.WorldStateSnapshot;
 
@@ -39,6 +40,9 @@ import net.minecraft.world.phys.AABB;
 public final class SnapshotManager {
 	/** Built-in default Domain radius (the leash half-extent); overridden by config + /matrix radius. */
 	public static final int DEFAULT_RADIUS = 48;
+
+	/** Squared search radius for finding the raid centered near the anchor to stop on a loop (~144 blocks). */
+	private static final int RAID_CLEAR_RANGE_SQR = 144 * 144;
 
 	/** Current configurable Domain radius; applies to the next /matrix set. */
 	private int radius = DEFAULT_RADIUS;
@@ -92,9 +96,11 @@ public final class SnapshotManager {
 			retainOnly(id);
 		}
 
-		// Begin journaling block changes (every dimension) and entity deaths until the loop or clear.
+		// Begin journaling block changes (every dimension), entity deaths, and entity spawns until the
+		// loop or clear.
 		BlockJournal.arm();
 		EntityReviveJournal.arm();
+		SpawnJournal.arm();
 		flush(level.registryAccess());
 	}
 
@@ -112,6 +118,7 @@ public final class SnapshotManager {
 		// (see decayBurden). Collapsing or re-anchoring your Domain doesn't wipe the toll you've built up.
 		BlockJournal.disarm();
 		EntityReviveJournal.disarm();
+		SpawnJournal.disarm();
 		flush(player.level().registryAccess());
 	}
 
@@ -313,6 +320,16 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Container restore failed; continuing the loop.", ex);
 			}
 		}
+		// Sweep entities that came into being while armed (loot/XP/mobs spawned outside the cube) BEFORE
+		// re-adding the snapshot's entities, so the freshly-restored mobs (added below, untagged) are
+		// never caught. Runs even if rewindEntities is off — the dupe leak is independent of the cube.
+		if (server != null) {
+			try {
+				SpawnJournal.sweep(server);
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Spawn-journal sweep failed; continuing the loop.", ex);
+			}
+		}
 		if (cfg.rewindEntities) {
 			try {
 				if (m.entities != null) {
@@ -325,6 +342,8 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity restore failed; continuing the loop.", ex);
 			}
 		}
+		// The set-time entities are back in place; stop guarding so future spawns are tagged again.
+		SpawnJournal.endRestore();
 		// Make the foes forget: clear the mind of any mob still hunting you, including a border
 		// straggler the cube snapshot can't cover (it sat outside the Domain when the Matrix was set).
 		// Independent of rewindEntities — it's a mind reset, not a position rewind.
@@ -342,6 +361,21 @@ public final class SnapshotManager {
 				m.world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Time/weather restore failed; continuing the loop.", ex);
+			}
+		}
+		// Stop any raid raging near the anchor — looping back to a time before it started, it shouldn't
+		// still be active. Raids has no public iterator over all raids in 26.1, so we clear the one
+		// centered near the Domain (the realistic case: you triggered it where you set the Matrix).
+		if (cfg.rewindRaids) {
+			try {
+				BlockPos anchorPos = BlockPos.containing(snap.x, snap.y, snap.z);
+				net.minecraft.world.entity.raid.Raid raid =
+						anchorLevel.getRaids().getNearbyRaid(anchorPos, RAID_CLEAR_RANGE_SQR);
+				if (raid != null && raid.isActive()) {
+					raid.stop();
+				}
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Raid reset failed; continuing the loop.", ex);
 			}
 		}
 		if (cfg.rewindAdvancements && m.advancements != null) {

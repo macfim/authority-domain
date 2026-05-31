@@ -202,6 +202,9 @@ public final class EntitySnapshot {
 			if (mob instanceof NeutralMob neutral) {
 				neutral.stopBeingAngry(); // zombified piglin / wolf / bee / enderman: drop persistent anger
 			}
+			// Heal the foe back to full, like the revive journal does for kills — so a border mob you
+			// chipped down loops back at FULL strength to refight, not progressively weaker each redo.
+			mob.setHealth(mob.getMaxHealth());
 		}
 	}
 

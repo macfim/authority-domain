@@ -3,12 +3,14 @@ package com.authority.domain;
 import com.authority.domain.command.MatrixCommand;
 import com.authority.domain.config.DomainConfig;
 import com.authority.domain.journal.EntityReviveJournal;
+import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.persist.MatrixStore;
 import com.authority.domain.snapshot.SnapshotManager;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -63,6 +65,16 @@ public class AuthorityDomain implements ModInitializer {
 			if (EntityReviveJournal.isActive() && !(entity instanceof ServerPlayer)) {
 				boolean playerCaused = damageSource.getEntity() instanceof Player;
 				EntityReviveJournal.recordDeath(entity, playerCaused);
+			}
+		});
+
+		// While armed, tag every entity that comes into being (loot/XP dropped outside the cube, mobs
+		// that spawn outside it, projectiles, falling blocks) so the loop can remove exactly those —
+		// closing the dupes the cube snapshot can't reach. Restored cube entities are added later, so
+		// they never get tagged.
+		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+			if (SpawnJournal.isActive()) {
+				SpawnJournal.onEntityLoad(entity);
 			}
 		});
 

@@ -35,6 +35,11 @@ import net.minecraft.world.level.storage.ValueInput;
  * Nether/End while a Matrix is set are reverted too — not just the anchor dimension. World
  * generation does NOT route through {@code Level.setBlock} (it writes ProtoChunk via
  * WorldGenRegion), so it is structurally excluded from journaling.
+ *
+ * <p><b>Single-player only.</b> The journal is a static singleton, so it models exactly one armed
+ * Matrix at a time. {@code MatrixStore} persists one copy of it; in a hypothetical multi-player
+ * setup the last-loaded player's journal would clobber the others. {@code SnapshotManager.bindStore}
+ * guards against that.
  */
 public final class BlockJournal {
 	/** Restore without neighbour cascades, drops, or block-entity side effects, but notify clients. */
@@ -72,6 +77,14 @@ public final class BlockJournal {
 	private static boolean restoring = false;
 	private static boolean warnedCap = false;
 
+	/**
+	 * Cached serialized form + a dirty flag. The periodic ~30s flush re-serializes the whole store; on
+	 * a large journal that re-builds up to {@link #BLOCK_CAP} entries on the main thread every flush.
+	 * We only rebuild the tag when the journal actually changed, so an idle armed Matrix costs nothing.
+	 */
+	private static boolean dirty = true;
+	private static CompoundTag cachedTag = null;
+
 	private BlockJournal() {
 	}
 
@@ -83,16 +96,24 @@ public final class BlockJournal {
 		return restoring;
 	}
 
+	/** True once the journal has hit its cap and is dropping further changes (surfaced to the player). */
+	public static boolean isCapReached() {
+		return warnedCap;
+	}
+
 	/** Begin journaling block changes in EVERY dimension until the loop or /matrix clear. */
 	public static void arm() {
 		JOURNALS.clear();
 		warnedCap = false;
 		active = true;
+		dirty = true;
 	}
 
 	public static void disarm() {
 		active = false;
 		JOURNALS.clear();
+		warnedCap = false;
+		dirty = true;
 	}
 
 	private static int totalSize() {
@@ -133,6 +154,7 @@ public final class BlockJournal {
 			beNbt = be.saveWithFullMetadata(level.registryAccess());
 		}
 		map.put(key, new Entry(original, beNbt));
+		dirty = true;
 	}
 
 	/** Undo every recorded change in every dimension, then clear the log (staying armed). */
@@ -145,15 +167,24 @@ public final class BlockJournal {
 			for (Map.Entry<ResourceKey<Level>, Map<BlockPos, Entry>> dimEntry : JOURNALS.entrySet()) {
 				ServerLevel level = server.getLevel(dimEntry.getKey());
 				if (level == null) {
-					continue; // dimension not loaded/unknown — skip
+					// A dimension with journaled changes is no longer loaded (e.g. left it mid-loop):
+					// those changes can't be reverted on this restore. Surface it instead of silently
+					// dropping them.
+					AuthorityDomain.LOGGER.warn(
+							"[Authority: Domain] Dimension {} has journaled changes but is not loaded; "
+									+ "those changes won't rewind on this loop.",
+							dimEntry.getKey());
+					continue;
 				}
 				restoreLevel(level, dimEntry.getValue());
 			}
 		} finally {
 			restoring = false;
 		}
-		// Loop again from the same checkpoint: clear the log but stay armed.
+		// Loop again from the same checkpoint: clear the log but stay armed for the next death.
 		JOURNALS.clear();
+		warnedCap = false;
+		dirty = true;
 	}
 
 	/** Restore one dimension's journal: block states first, then block-entity contents. */
@@ -191,6 +222,9 @@ public final class BlockJournal {
 
 	/** Serialize the whole multi-dimension journal (entries per dimension + armed flag). */
 	public static CompoundTag toTag(HolderLookup.Provider provider) {
+		if (!dirty && cachedTag != null) {
+			return cachedTag;
+		}
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
@@ -205,7 +239,9 @@ public final class BlockJournal {
 				dims.add(new SavedDim(dimEntry.getKey(), list));
 			}
 			out.store("dims", SavedDim.CODEC.listOf(), dims);
-			return out.buildResult();
+			cachedTag = out.buildResult();
+			dirty = false;
+			return cachedTag;
 		}
 	}
 
@@ -223,6 +259,8 @@ public final class BlockJournal {
 					map.put(sb.pos().immutable(), new Entry(sb.state(), sb.be().orElse(null)));
 				}
 			}
+			dirty = true;
+			cachedTag = null;
 		}
 	}
 }

@@ -5,8 +5,11 @@
 	"name": "Authority: Domain",
 	"description": "Re:Zero — Aldebaran's 'Domain' Authority. Speak a word to set your Matrix; die inside the Domain and time loops back to it.",
 	"authors": [
-		"macfim"
+		"Jassem Boughattas"
 	],
+	"contact": {
+		"email": "boughattasjassem@outlook.com"
+	},
 	"license": "MIT",
 	"environment": "*",
 	"entrypoints": {

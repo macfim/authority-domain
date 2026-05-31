@@ -22,19 +22,33 @@ import net.minecraft.world.level.saveddata.SavedDataType;
  */
 public final class MatrixStore extends SavedData {
 
+	/**
+	 * Current on-disk schema version, written into every {@link MatrixData}. Saves written before
+	 * this field existed read back as {@code 0}. Bump this when the meaning of a stored field changes
+	 * (not merely when one is added — new fields use {@code optionalFieldOf}), and branch on it in
+	 * {@code SnapshotManager.bindStore} to migrate or to refuse a newer-than-known save gracefully.
+	 */
+	public static final int CURRENT_SCHEMA = 1;
+
 	/** One player's serialized Matrix: the snapshot tags + loop count + mental burden + owning UUID. */
 	public record MatrixData(UUID owner, CompoundTag player, CompoundTag entities, CompoundTag world,
-			CompoundTag journal, int loops, CompoundTag containers, double burden) {
+			CompoundTag journal, int loops, CompoundTag containers, double burden, int schemaVersion) {
 		static final Codec<MatrixData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				UUIDUtil.STRING_CODEC.fieldOf("owner").forGetter(MatrixData::owner),
+				// "player" stays required: a Matrix with no player anchor is meaningless, so a missing
+				// or corrupt player tag should drop just that Matrix (caught in bindStore) rather than
+				// load a bogus one at the world origin.
 				CompoundTag.CODEC.fieldOf("player").forGetter(MatrixData::player),
-				CompoundTag.CODEC.fieldOf("entities").forGetter(MatrixData::entities),
-				CompoundTag.CODEC.fieldOf("world").forGetter(MatrixData::world),
-				CompoundTag.CODEC.fieldOf("journal").forGetter(MatrixData::journal),
+				// The remaining layers degrade gracefully: an empty tag means "nothing to rewind there",
+				// and each layer's fromTag tolerates an empty tag, so a partially-corrupt save still loads.
+				CompoundTag.CODEC.optionalFieldOf("entities", new CompoundTag()).forGetter(MatrixData::entities),
+				CompoundTag.CODEC.optionalFieldOf("world", new CompoundTag()).forGetter(MatrixData::world),
+				CompoundTag.CODEC.optionalFieldOf("journal", new CompoundTag()).forGetter(MatrixData::journal),
 				// optionalFieldOf keeps older saves (written before these fields existed) loadable.
 				Codec.INT.optionalFieldOf("loops", 0).forGetter(MatrixData::loops),
 				CompoundTag.CODEC.optionalFieldOf("containers", new CompoundTag()).forGetter(MatrixData::containers),
-				Codec.DOUBLE.optionalFieldOf("burden", 0.0).forGetter(MatrixData::burden))
+				Codec.DOUBLE.optionalFieldOf("burden", 0.0).forGetter(MatrixData::burden),
+				Codec.INT.optionalFieldOf("schemaVersion", 0).forGetter(MatrixData::schemaVersion))
 				.apply(instance, MatrixData::new));
 	}
 

@@ -2,7 +2,6 @@ package com.authority.domain.snapshot;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,29 +16,27 @@ import com.authority.domain.world.WorldStateSnapshot;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
-import net.minecraft.util.RandomSource;
-import net.minecraft.world.Difficulty;
+import net.minecraft.world.BossEvent;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.EntitySpawnReason;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.monster.Monster;
-import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 /**
  * Stores each player's active Matrix and performs the loop-back on death — restoring the player,
  * the world's blocks/containers (every dimension), the entities, and time/weather to the anchored
  * moment, with a configurable toll for each forced redo.
+ *
+ * <p>All per-Matrix state lives in one {@link Matrix} object per player (a single {@code Map<UUID,
+ * Matrix>}), with two deliberate exceptions kept as their own maps: the accumulating {@code burden},
+ * which outlives the Matrix (only real time eases it), and the boundary/difficulty visuals and mob
+ * empowerment, which are stateless and delegated to {@link DomainRenderer} / {@link WorldDifficulty}.
  */
 public final class SnapshotManager {
 	/** Built-in default Domain radius (the leash half-extent); overridden by config + /matrix radius. */
@@ -48,26 +45,17 @@ public final class SnapshotManager {
 	/** Current configurable Domain radius; applies to the next /matrix set. */
 	private int radius = DEFAULT_RADIUS;
 
-	private final Map<UUID, PlayerSnapshot> snapshots = new HashMap<>();
-	private final Map<UUID, EntitySnapshot> entities = new HashMap<>();
-	private final Map<UUID, ContainerSnapshot> containers = new HashMap<>();
-	private final Map<UUID, WorldStateSnapshot> worldState = new HashMap<>();
-	/** How many times each Matrix has looped back (deaths returned), shown so you needn't count. */
-	private final Map<UUID, Integer> loops = new HashMap<>();
+	/** Every player's active Matrix and all of its per-Matrix state. */
+	private final Map<UUID, Matrix> matrices = new HashMap<>();
 	/**
-	 * Accumulating MENTAL burden per Matrix — rises with each loop and slowly recovers in real time
+	 * Accumulating MENTAL burden per player — rises with each loop and slowly recovers in real time
 	 * (see {@link #decayBurden}). The rewind toll scales off this, NOT the raw loop count: a panicked
-	 * flurry of deaths stacks the burden high (heavy toll), while spacing them out lets it ease.
+	 * flurry of deaths stacks the burden high (heavy toll), while spacing them out lets it ease. Kept
+	 * separate from {@link Matrix} on purpose: the weight survives a {@code clear()} / re-anchor.
 	 */
 	private final Map<UUID, Double> burden = new HashMap<>();
-	/** Last death cause per player, shown on the next loop ("you remember dying to…"). */
-	private final Map<UUID, Component> lastDeath = new HashMap<>();
-	/** Remaining ticks to render the full Domain outline for (set by /matrix show). */
-	private final Map<UUID, Integer> showTicks = new HashMap<>();
-	/** Players whose death was vetoed this tick; their loop restore runs at end-of-tick. */
-	private final Set<UUID> pendingLoop = new HashSet<>();
 
-	/** Disk-backed persistence, bound on server start; null until then. */
+	/** Disk-backed persistence, bound on server start; null until then. Server-thread access only. */
 	private MatrixStore store;
 	private int flushTicks;
 
@@ -82,26 +70,23 @@ public final class SnapshotManager {
 		ServerLevel level = player.level();
 		DomainConfig cfg = DomainConfig.get();
 
-		snapshots.put(id, PlayerSnapshot.capture(player, radius));
+		Matrix m = new Matrix(PlayerSnapshot.capture(player, radius));
 		if (cfg.rewindEntities) {
-			entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius)));
-		} else {
-			entities.remove(id);
+			m.entities = EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius));
 		}
 		if (cfg.rewindContainers) {
-			containers.put(id, ContainerSnapshot.capture(level, player.blockPosition(), radius));
-		} else {
-			containers.remove(id);
+			m.containers = ContainerSnapshot.capture(level, player.blockPosition(), radius);
 		}
 		if (cfg.rewindTime || cfg.rewindWeather) {
-			worldState.put(id, WorldStateSnapshot.capture(level));
-		} else {
-			worldState.remove(id);
+			m.world = WorldStateSnapshot.capture(level);
 		}
-		loops.put(id, 0); // a fresh anchor starts a fresh loop count
+		m.loops = 0; // a fresh anchor starts a fresh loop count
 		burden.putIfAbsent(id, 0.0); // …but the mental burden carries over — only real time eases it
-		lastDeath.remove(id);
-		showTicks.remove(id);
+
+		Matrix old = matrices.put(id, m);
+		if (old != null) {
+			dropBossBar(old); // re-anchoring: retire the previous meter before showing the new one
+		}
 
 		// Single-player has one Matrix; drop any stale entries left by old (different-UUID) sessions.
 		MinecraftServer server = level.getServer();
@@ -112,35 +97,30 @@ public final class SnapshotManager {
 		// Begin journaling block changes (every dimension) and entity deaths until the loop or clear.
 		BlockJournal.arm();
 		EntityReviveJournal.arm();
+		updateBurdenBar(player, id, m);
 		flush(level.registryAccess());
 	}
 
-	/** Single-player: collapse all per-player maps down to just this one Matrix. */
+	/** Single-player: collapse the per-player state down to just this one Matrix. */
 	private void retainOnly(UUID keep) {
+		for (Map.Entry<UUID, Matrix> e : matrices.entrySet()) {
+			if (!e.getKey().equals(keep)) {
+				dropBossBar(e.getValue());
+			}
+		}
 		Set<UUID> only = Set.of(keep);
-		snapshots.keySet().retainAll(only);
-		entities.keySet().retainAll(only);
-		containers.keySet().retainAll(only);
-		worldState.keySet().retainAll(only);
-		loops.keySet().retainAll(only);
+		matrices.keySet().retainAll(only);
 		burden.keySet().retainAll(only);
-		lastDeath.keySet().retainAll(only);
-		showTicks.keySet().retainAll(only);
-		pendingLoop.retainAll(only);
 	}
 
 	public void clear(ServerPlayer player) {
 		UUID id = player.getUUID();
-		snapshots.remove(id);
-		entities.remove(id);
-		containers.remove(id);
-		worldState.remove(id);
-		loops.remove(id);
+		Matrix m = matrices.remove(id);
+		if (m != null) {
+			dropBossBar(m);
+		}
 		// burden is NOT cleared — the mental weight outlives the Matrix and only eases with real time
 		// (see decayBurden). Collapsing or re-anchoring your Domain doesn't wipe the toll you've built up.
-		lastDeath.remove(id);
-		showTicks.remove(id);
-		pendingLoop.remove(id);
 		BlockJournal.disarm();
 		EntityReviveJournal.disarm();
 		flush(player.level().registryAccess());
@@ -148,18 +128,35 @@ public final class SnapshotManager {
 
 	/** Mark that this player's loop is scheduled to run at end-of-tick (the death was vetoed). */
 	public void markPendingLoop(ServerPlayer player) {
-		pendingLoop.add(player.getUUID());
+		Matrix m = matrices.get(player.getUUID());
+		if (m != null) {
+			m.pendingLoop = true;
+		}
 	}
 
-	/** Returns true (and clears the flag) if a loop restore is scheduled for this player. */
+	/**
+	 * Returns true (and clears the flag) if a loop restore is scheduled for this player. Safe to call
+	 * for every player every tick: it is single-threaded with the death hook that sets the flag (both
+	 * run on the server thread — the death vetoes in-tick, the restore runs at END_SERVER_TICK), so the
+	 * set→consume handoff needs no extra synchronization.
+	 */
 	public boolean consumePendingLoop(ServerPlayer player) {
-		return pendingLoop.remove(player.getUUID());
+		Matrix m = matrices.get(player.getUUID());
+		if (m != null && m.pendingLoop) {
+			m.pendingLoop = false;
+			return true;
+		}
+		return false;
 	}
 
 	/** Remember what killed the player, to whisper it back on the next loop. */
 	public void rememberDeath(ServerPlayer player, DamageSource source) {
-		if (DomainConfig.get().rememberDeathCause) {
-			lastDeath.put(player.getUUID(), source.getLocalizedDeathMessage(player));
+		if (!DomainConfig.get().rememberDeathCause) {
+			return;
+		}
+		Matrix m = matrices.get(player.getUUID());
+		if (m != null) {
+			m.lastDeath = source.getLocalizedDeathMessage(player);
 		}
 	}
 
@@ -183,13 +180,13 @@ public final class SnapshotManager {
 	}
 
 	public boolean hasMatrix(ServerPlayer player) {
-		return snapshots.containsKey(player.getUUID());
+		return matrices.containsKey(player.getUUID());
 	}
 
 	/** True when the player has a Matrix AND is inside its Domain (loops are unlimited). */
 	public boolean shouldLoop(ServerPlayer player) {
-		PlayerSnapshot snap = snapshots.get(player.getUUID());
-		return snap != null && isInsideDomain(player, snap);
+		Matrix m = matrices.get(player.getUUID());
+		return m != null && isInsideDomain(player, m.player);
 	}
 
 	/** Whether the player is physically within the Domain cube of this snapshot, same dimension. */
@@ -203,15 +200,17 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse) and render the
-	 * boundary as you near the edge. Travelling to another dimension no longer collapses the Matrix
-	 * when {@code allowDimensionTravel} is on.
+	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse), render the
+	 * boundary as you near the edge, drive /matrix show, empower the foes you anchored on, surface a
+	 * full-journal warning, and keep the burden meter current.
 	 */
 	public void tickBoundary(ServerPlayer player) {
-		PlayerSnapshot snap = snapshots.get(player.getUUID());
-		if (snap == null) {
+		UUID id = player.getUUID();
+		Matrix m = matrices.get(id);
+		if (m == null) {
 			return;
 		}
+		PlayerSnapshot snap = m.player;
 		DomainConfig cfg = DomainConfig.get();
 		boolean sameDim = player.level().dimension().equals(snap.dimension);
 
@@ -220,260 +219,94 @@ public final class SnapshotManager {
 					Math.max(Math.abs(player.getY() - snap.y), Math.abs(player.getZ() - snap.z)));
 			if (worst > snap.radius) {
 				clear(player);
-				player.sendSystemMessage(Component.literal("§cStrayed too far — Matrix lost"), true);
+				player.sendSystemMessage(Component.translatable("authority_domain.boundary.strayed"), true);
 				return;
 			}
 			if (cfg.boundaryParticles && (snap.radius - worst) <= cfg.boundaryWarnDistance
 					&& player.tickCount % 4 == 0) {
-				spawnBoundaryCurtain(player.level(), snap, player);
-				player.sendSystemMessage(Component.literal("§5The Domain strains against you…"), true);
+				DomainRenderer.boundaryCurtain(player.level(), snap, player);
+				player.sendSystemMessage(Component.translatable("authority_domain.boundary.strain"), true);
 			}
 		} else if (!cfg.allowDimensionTravel) {
 			clear(player);
-			player.sendSystemMessage(Component.literal("§cLeft the dimension — Matrix lost"), true);
+			player.sendSystemMessage(Component.translatable("authority_domain.boundary.left_dimension"), true);
 			return;
 		}
 
 		// /matrix show: trace the full Domain outline for a few seconds so you can see its bounds.
-		Integer remaining = showTicks.get(player.getUUID());
-		if (remaining != null && remaining > 0) {
-			if (sameDim && remaining % 3 == 0) {
-				spawnDomainWireframe(player.level(), snap);
+		if (m.showTicks > 0) {
+			if (sameDim && m.showTicks % 3 == 0) {
+				DomainRenderer.wireframe(player.level(), snap, player);
 			}
-			int next = remaining - 1;
-			if (next <= 0) {
-				showTicks.remove(player.getUUID());
-			} else {
-				showTicks.put(player.getUUID(), next);
-			}
+			m.showTicks--;
 		}
 
 		// Inside an armed Domain, the foes you anchored on are empowered — the Domain sharpens your fight.
 		if (sameDim) {
-			empowerDomainMobs(player, snap, cfg);
+			WorldDifficulty.empowerDomainMobs(player, domainCube(
+					BlockPos.containing(snap.x, snap.y, snap.z), snap.radius), cfg);
+		}
+
+		// The change-log is full: tell the player in-game (not just the server log) so they re-anchor.
+		if (BlockJournal.isCapReached() && player.tickCount % 40 == 0) {
+			player.sendSystemMessage(Component.translatable("authority_domain.journal_full"), true);
+		}
+
+		// The meter only decays slowly, so a 4 Hz refresh is smooth and keeps boss-bar packets cheap.
+		if (player.tickCount % 5 == 0) {
+			updateBurdenBar(player, id, m);
 		}
 	}
 
-	/** The roster of hostiles the harder world spawns (all daylight-safe under the dark gate). */
-	private static final List<EntityType<? extends Monster>> HOSTILE_ROSTER = List.of(
-			EntityType.ZOMBIE, EntityType.SKELETON, EntityType.SPIDER, EntityType.WITCH);
-
-	/** How far from the player to place a density spawn, and how wide to count nearby hostiles for the cap. */
-	private static final int DENSER_SPAWN_RANGE = 20;
-	private static final int DENSER_COUNT_RANGE = 28;
-
-	/**
-	 * A harder world: spawn extra hostiles near the player in dark, valid spots as they explore, so
-	 * dangerous groups actually form. These are ORDINARY mobs — once you {@code /matrix set} on a group,
-	 * the loop refights that same group each death (the cube snapshot resurrects them at full health)
-	 * until you clear it in one life. Runs for every player every ~40 ticks, with or without a Matrix;
-	 * honours a Peaceful world, and a lit refuge / daylight stays safe via the dark gate in
-	 * {@link #isSpawnable}.
-	 */
+	/** Delegate the harder-world spawns; runs with or without a Matrix. */
 	public void tickDenserSpawns(ServerPlayer player) {
-		DomainConfig cfg = DomainConfig.get();
-		if (!cfg.denserSpawns || player.tickCount % 40 != 0) {
-			return;
-		}
-		ServerLevel level = player.level();
-		if (level.getDifficulty() == Difficulty.PEACEFUL) {
-			return; // a peaceful world means no monsters — honour that
-		}
-		AABB nearby = player.getBoundingBox().inflate(DENSER_COUNT_RANGE);
-		if (level.getEntitiesOfClass(Monster.class, nearby, Monster::isAlive).size() >= cfg.denserSpawnsMax) {
-			return; // enough threats around already
-		}
-		RandomSource rng = level.getRandom();
-		BlockPos origin = player.blockPosition();
-		for (int attempt = 0; attempt < 8; attempt++) {
-			int dx = rng.nextInt(DENSER_SPAWN_RANGE * 2 + 1) - DENSER_SPAWN_RANGE;
-			int dz = rng.nextInt(DENSER_SPAWN_RANGE * 2 + 1) - DENSER_SPAWN_RANGE;
-			if (dx * dx + dz * dz < 64) {
-				continue; // keep them at least ~8 blocks off so nothing pops in your face
-			}
-			for (int dy = 1; dy >= -4; dy--) {
-				BlockPos spot = new BlockPos(origin.getX() + dx, origin.getY() + dy, origin.getZ() + dz);
-				if (isSpawnable(level, spot)) {
-					pickHostile(rng).spawn(level, spot, EntitySpawnReason.EVENT);
-					return;
-				}
-			}
-		}
-	}
-
-	/**
-	 * Inside an armed Domain, empower the foes you anchored on — the Domain intensifies your fight.
-	 * Strength + Speed + Health Boost, no particles, re-applied each scan so a mob that leaves the
-	 * Domain sheds the buffs within seconds. They ride the snapshot like everything else, so each loop
-	 * refights the same empowered foes. Runs every 40 ticks (~2s).
-	 */
-	private void empowerDomainMobs(ServerPlayer player, PlayerSnapshot snap, DomainConfig cfg) {
-		if (!cfg.strongerMobs || cfg.mobStrength < 1 || player.tickCount % 40 != 0) {
-			return;
-		}
-		ServerLevel level = player.level();
-		AABB cube = domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius);
-		for (Monster mob : level.getEntitiesOfClass(Monster.class, cube, Monster::isAlive)) {
-			empower(mob, cfg.mobStrength);
-		}
-	}
-
-	/**
-	 * Empower a mob: Strength (harder hits), Speed (harder to flee), and Health Boost (tankier), scaled
-	 * by {@code tier} and clamped so no config value can make a mob unsurvivable. The buffs are short and
-	 * re-applied on every scan while the mob is inside the Domain, so one that strays out sheds them
-	 * within seconds. No particles — a felt difficulty, not a visual one.
-	 */
-	private static void empower(Monster mob, int tier) {
-		int amp = Math.min(tier - 1, 4);
-		if (amp < 0) {
-			return;
-		}
-		int dur = 100; // ~5s: comfortably longer than the 40-tick (2s) scan that refreshes it
-		boolean fresh = !mob.hasEffect(MobEffects.HEALTH_BOOST);
-		mob.addEffect(new MobEffectInstance(MobEffects.STRENGTH, dur, amp, false, false, false));
-		mob.addEffect(new MobEffectInstance(MobEffects.SPEED, dur, amp, false, false, false));
-		mob.addEffect(new MobEffectInstance(MobEffects.HEALTH_BOOST, dur, amp, false, false, false));
-		if (fresh) {
-			mob.setHealth(mob.getMaxHealth()); // fill the new bonus hearts once, not every scan
-		}
-	}
-
-	/** Pick a hostile from the roster; creepers join the pool only when {@code denserSpawnsCreepers} is on. */
-	private static EntityType<? extends Monster> pickHostile(RandomSource rng) {
-		int bound = HOSTILE_ROSTER.size() + (DomainConfig.get().denserSpawnsCreepers ? 1 : 0);
-		int idx = rng.nextInt(bound);
-		return idx < HOSTILE_ROSTER.size() ? HOSTILE_ROSTER.get(idx) : EntityType.CREEPER;
-	}
-
-	/** A spot a mob can stand in: clear body + head, solid floor, no fluid, and dark enough to spawn. */
-	private static boolean isSpawnable(ServerLevel level, BlockPos spot) {
-		BlockState body = level.getBlockState(spot);
-		BlockState head = level.getBlockState(spot.above());
-		BlockState floor = level.getBlockState(spot.below());
-		if (body.blocksMotion() || head.blocksMotion() || !floor.blocksMotion()) {
-			return false;
-		}
-		if (!body.getFluidState().isEmpty() || !head.getFluidState().isEmpty()) {
-			return false;
-		}
-		return level.getMaxLocalRawBrightness(spot) <= 7;
+		WorldDifficulty.tickDenserSpawns(player);
 	}
 
 	/** Begin a ~5s render of the full Domain outline. Returns false if there's no Matrix to reveal. */
 	public boolean showBoundary(ServerPlayer player) {
-		if (!snapshots.containsKey(player.getUUID())) {
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
 			return false;
 		}
-		showTicks.put(player.getUUID(), 100);
+		m.showTicks = 100;
 		return true;
 	}
 
-	/** Trace the 12 edges of the Domain cube with END_ROD particles — a clean, visible wireframe. */
-	private static void spawnDomainWireframe(ServerLevel level, PlayerSnapshot snap) {
-		double r = snap.radius;
-		double minX = snap.x - r;
-		double minY = snap.y - r;
-		double minZ = snap.z - r;
-		double maxX = snap.x + r;
-		double maxY = snap.y + r;
-		double maxZ = snap.z + r;
-		// ~24 points per edge regardless of radius, so the outline reads cleanly without flooding.
-		double step = Math.max(1.0, (2.0 * r) / 24.0);
-
-		// Edges running along X (the four (y,z) corners).
-		for (double[] yz : new double[][] { { minY, minZ }, { minY, maxZ }, { maxY, minZ }, { maxY, maxZ } }) {
-			for (double x = minX; x <= maxX; x += step) {
-				edgePoint(level, x, yz[0], yz[1]);
-			}
-		}
-		// Edges running along Y (the four (x,z) corners).
-		for (double[] xz : new double[][] { { minX, minZ }, { minX, maxZ }, { maxX, minZ }, { maxX, maxZ } }) {
-			for (double y = minY; y <= maxY; y += step) {
-				edgePoint(level, xz[0], y, xz[1]);
-			}
-		}
-		// Edges running along Z (the four (x,y) corners).
-		for (double[] xy : new double[][] { { minX, minY }, { minX, maxY }, { maxX, minY }, { maxX, maxY } }) {
-			for (double z = minZ; z <= maxZ; z += step) {
-				edgePoint(level, xy[0], xy[1], z);
-			}
-		}
-	}
-
-	private static void edgePoint(ServerLevel level, double x, double y, double z) {
-		level.sendParticles(ParticleTypes.END_ROD, x, y, z, 1, 0.0, 0.0, 0.0, 0.0);
-	}
-
-	/** Spawn a curtain of particles along the nearest Domain face, so you can see the edge. */
-	private static void spawnBoundaryCurtain(ServerLevel level, PlayerSnapshot snap, ServerPlayer player) {
-		double r = snap.radius;
-		double cx = snap.x, cy = snap.y, cz = snap.z;
-		double px = player.getX(), py = player.getY(), pz = player.getZ();
-		double[] faceDist = {
-				px - (cx - r), (cx + r) - px,
-				py - (cy - r), (cy + r) - py,
-				pz - (cz - r), (cz + r) - pz };
-		int nearest = 0;
-		for (int i = 1; i < 6; i++) {
-			if (faceDist[i] < faceDist[nearest]) {
-				nearest = i;
-			}
-		}
-		int axis = nearest / 2; // 0=X, 1=Y, 2=Z
-		double faceVal = switch (nearest) {
-			case 0 -> cx - r;
-			case 1 -> cx + r;
-			case 2 -> cy - r;
-			case 3 -> cy + r;
-			case 4 -> cz - r;
-			default -> cz + r;
-		};
-		for (double u = -2; u <= 2; u++) {
-			for (double v = -1; v <= 2; v++) {
-				double x;
-				double y;
-				double z;
-				if (axis == 0) {
-					x = faceVal;
-					y = py + v;
-					z = pz + u;
-				} else if (axis == 1) {
-					x = px + u;
-					y = faceVal;
-					z = pz + v;
-				} else {
-					x = px + u;
-					y = py + v;
-					z = faceVal;
-				}
-				level.sendParticles(ParticleTypes.PORTAL, x, y, z, 1, 0.0, 0.0, 0.0, 0.0);
-			}
-		}
-	}
-
 	/**
-	 * A death that was not looped — the player died beyond the Domain's reach (outside the radius or
-	 * in another dimension). The Authority could not reach them, so the Matrix collapses with them.
+	 * A death that was not looped — the player died beyond the Domain's reach. Tell them WHY (strayed
+	 * outside the cube, or crossed into another world the Authority can't reach), so the boundary rule
+	 * teaches itself, then collapse the Matrix.
 	 */
 	public void onRealDeath(ServerPlayer player) {
-		if (snapshots.containsKey(player.getUUID())) {
-			clear(player);
-			player.sendSystemMessage(Component.literal("§4Died outside the Domain — Matrix lost"), true);
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
+			return;
 		}
+		boolean otherDimension = !player.level().dimension().equals(m.player.dimension);
+		String reason = otherDimension
+				? "authority_domain.death.other_dimension"
+				: "authority_domain.death.strayed";
+		clear(player);
+		player.sendSystemMessage(Component.translatable(reason), true);
 	}
 
 	/**
 	 * Loop back to the Matrix in strict order — world blocks/containers (every dimension), then
 	 * entities (cube + revive any creatures killed elsewhere), then time/weather, then the player.
 	 * Finally exact the price: the rewind toll, an optional XP toll, and a sensory cue.
+	 *
+	 * <p>Each world-state phase is isolated: if one layer throws (corrupt NBT, an unloaded dimension),
+	 * it is logged and the rest of the sequence still runs, so the player is ALWAYS returned to a
+	 * playable state and the toll is ALWAYS exacted rather than the whole loop aborting half-done.
 	 */
 	public void restore(ServerPlayer player) {
 		UUID id = player.getUUID();
-		PlayerSnapshot snap = snapshots.get(id);
-		if (snap == null) {
+		Matrix m = matrices.get(id);
+		if (m == null) {
 			return;
 		}
+		PlayerSnapshot snap = m.player;
 		ServerLevel level = player.level();
 		MinecraftServer server = level.getServer();
 		DomainConfig cfg = DomainConfig.get();
@@ -483,157 +316,297 @@ public final class SnapshotManager {
 		}
 
 		if (cfg.rewindBlocks && server != null) {
-			BlockJournal.restoreAll(server);
+			try {
+				BlockJournal.restoreAll(server);
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Block restore failed; continuing the loop.", ex);
+			}
 		}
-		if (cfg.rewindContainers) {
-			ContainerSnapshot cont = containers.get(id);
-			if (cont != null) {
-				cont.restore(anchorLevel); // after blocks: the host containers exist again
+		if (cfg.rewindContainers && m.containers != null) {
+			try {
+				m.containers.restore(anchorLevel); // after blocks: the host containers exist again
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Container restore failed; continuing the loop.", ex);
 			}
 		}
 		if (cfg.rewindEntities) {
-			EntitySnapshot entity = entities.get(id);
-			if (entity != null) {
-				entity.restore(anchorLevel, domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius));
-			}
-			if (server != null) {
-				EntityReviveJournal.reviveAll(server);
+			try {
+				if (m.entities != null) {
+					m.entities.restore(anchorLevel, domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius));
+				}
+				if (server != null) {
+					EntityReviveJournal.reviveAll(server);
+				}
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity restore failed; continuing the loop.", ex);
 			}
 		}
-		WorldStateSnapshot world = worldState.get(id);
-		if (world != null && (cfg.rewindTime || cfg.rewindWeather)) {
-			world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);
+		if (m.world != null && (cfg.rewindTime || cfg.rewindWeather)) {
+			try {
+				m.world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Time/weather restore failed; continuing the loop.", ex);
+			}
 		}
-		snap.restore(player);
+		// The player restore is the one phase that MUST land — wrap it too, but it is last so nothing
+		// it could throw can strand the world half-rewound.
+		try {
+			snap.restore(player);
+		} catch (Exception ex) {
+			AuthorityDomain.LOGGER.error("[Authority: Domain] Player restore failed.", ex);
+		}
 
 		// Tally this return, add a death's weight to the mental burden, then exact the price.
-		loops.merge(id, 1, Integer::sum);
+		m.loops += 1;
 		double load = burden.merge(id, 1.0, Double::sum);
 		applyRewindToll(player, load);
 		if (cfg.xpTollLevels > 0) {
 			player.giveExperienceLevels(-cfg.xpTollLevels);
 		}
-		playLoopCue(player);
+		DomainRenderer.loopCue(player, load);
+		recordHistory(m, anchorLevel, load, cfg);
+		updateBurdenBar(player, id, m);
 
-		Component death = lastDeath.get(id);
-		if (death != null && cfg.rememberDeathCause) {
-			player.sendSystemMessage(Component.literal("§7You remember: §8").append(death), true);
+		if (m.lastDeath != null && cfg.rememberDeathCause) {
+			player.sendSystemMessage(Component.translatable("authority_domain.remember", m.lastDeath), true);
+		}
+	}
+
+	/** Append this loop to the player's remembered "memory" of how they keep dying, trimmed to the cap. */
+	private static void recordHistory(Matrix m, ServerLevel anchorLevel, double load, DomainConfig cfg) {
+		if (!cfg.loopHistory) {
+			return;
+		}
+		String cause = m.lastDeath != null ? m.lastDeath.getString() : "an unknown end";
+		long day = 0L;
+		try {
+			day = WorldStateSnapshot.currentDay(anchorLevel);
+		} catch (Exception ignored) {
+			// clock lookup is best-effort for the memory log; never let it disrupt a loop
+		}
+		m.history.addLast(new LoopRecord(m.loops, day, load, cause));
+		int max = Math.max(1, cfg.loopHistoryMax);
+		while (m.history.size() > max) {
+			m.history.removeFirst();
 		}
 	}
 
 	/**
 	 * The price of the redo is the weight of the MENTAL burden — faithful to how Aldebaran describes
 	 * his Domain (a mental weight, NOT Subaru's Witch-miasma; and no cap on loops). It scales off the
-	 * ACCUMULATED burden, not the raw loop count: each death adds a unit and the burden recovers
-	 * slowly in real time ({@link #decayBurden}). So a panicked flurry of deaths stacks it high —
-	 * disorientation deepens and dread (Darkness) sets in, short at first and lengthening — while
-	 * deaths spaced out by calm, surviving play keep it light.
+	 * ACCUMULATED burden, not the raw loop count. With {@code accessibleToll} on, the visual
+	 * Nausea/Darkness is swapped for a felt frailty (Slowness/Weakness) so the weight is still exacted
+	 * without screen-darkening or camera warp.
 	 */
 	private void applyRewindToll(ServerPlayer player, double load) {
 		DomainConfig cfg = DomainConfig.get();
 		if (!cfg.rewindToll) {
 			return;
 		}
-		// Disorientation from the first loop on: brief, deepening with the burden (cap 12s).
-		int nauseaSeconds = (int) Math.min(3.0 + (load - 1.0), 12.0);
-		player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaSeconds * 20, 0, false, false, true));
-		// Dread only begins once the burden mounts, then starts as a flicker and grows (cap 14s).
-		double darknessAt = Math.max(1, cfg.tollDarknessAfterLoops);
-		if (load >= darknessAt) {
-			int darknessSeconds = (int) Math.min((load - darknessAt) * 2.0 + 2.0, 14.0);
-			player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, darknessSeconds * 20, 0, false, false, true));
-		}
-	}
+		int firstSeconds = (int) Math.min(3.0 + (load - 1.0), 12.0);
+		double dreadAt = Math.max(1, cfg.tollDarknessAfterLoops);
+		int dreadSeconds = (int) Math.min((load - dreadAt) * 2.0 + 2.0, 14.0);
 
-	/** A whoosh + reverse-portal burst so the rewind has a sensory beat. */
-	private void playLoopCue(ServerPlayer player) {
-		if (!DomainConfig.get().loopCue) {
+		if (cfg.accessibleToll) {
+			// Non-visual equivalents: a leaden slowness from the first loop, a mounting weakness as the
+			// dread sets in. The mental weight is communicated through the body, not the camera.
+			player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, firstSeconds * 20, 0, false, false, true));
+			if (load >= dreadAt) {
+				player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, dreadSeconds * 20, 0, false, false, true));
+			}
 			return;
 		}
-		ServerLevel level = player.level();
-		level.playSound(null, player.getX(), player.getY(), player.getZ(),
-				SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.7F, 0.6F);
-		level.sendParticles(ParticleTypes.REVERSE_PORTAL,
-				player.getX(), player.getY() + 1.0, player.getZ(), 40, 0.4, 0.8, 0.4, 0.05);
+		// Disorientation from the first loop on: brief, deepening with the burden (cap 12s).
+		player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, firstSeconds * 20, 0, false, false, true));
+		// Dread only begins once the burden mounts, then starts as a flicker and grows (cap 14s).
+		if (load >= dreadAt) {
+			player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, dreadSeconds * 20, 0, false, false, true));
+		}
 	}
 
+	// ---- burden meter ---------------------------------------------------------------------
+
+	/** Create/update or tear down the on-screen burden meter for this Matrix per config. */
+	private void updateBurdenBar(ServerPlayer player, UUID id, Matrix m) {
+		DomainConfig cfg = DomainConfig.get();
+		if (!cfg.burdenBar) {
+			dropBossBar(m);
+			return;
+		}
+		double load = burden.getOrDefault(id, 0.0);
+		double scale = Math.max(0.1, cfg.burdenBarScale);
+		if (m.bossBar == null) {
+			m.bossBar = new ServerBossEvent(player.getUUID(), barName(m.loops, load),
+					burdenColor(load, scale), BossEvent.BossBarOverlay.PROGRESS);
+		}
+		if (!m.bossBar.getPlayers().contains(player)) {
+			m.bossBar.addPlayer(player);
+		}
+		m.bossBar.setName(barName(m.loops, load));
+		m.bossBar.setColor(burdenColor(load, scale));
+		m.bossBar.setProgress((float) Math.min(1.0, load / scale));
+		m.bossBar.setVisible(true);
+	}
+
+	private static Component barName(int loops, double load) {
+		// Numbers are pre-formatted and passed as args so the layout/colour lives in the lang file.
+		return Component.translatable("authority_domain.bar.name", loops, String.format("%.1f", load));
+	}
+
+	private static BossEvent.BossBarColor burdenColor(double load, double scale) {
+		double frac = load / scale;
+		if (frac < 0.4) {
+			return BossEvent.BossBarColor.GREEN;
+		}
+		if (frac < 0.75) {
+			return BossEvent.BossBarColor.YELLOW;
+		}
+		return BossEvent.BossBarColor.RED;
+	}
+
+	private static void dropBossBar(Matrix m) {
+		if (m.bossBar != null) {
+			m.bossBar.removeAllPlayers();
+			m.bossBar.setVisible(false);
+			m.bossBar = null;
+		}
+	}
+
+	// ---- status / history -----------------------------------------------------------------
+
 	public String status(ServerPlayer player) {
-		PlayerSnapshot snap = snapshots.get(player.getUUID());
-		if (snap == null) {
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
 			return "§7No Matrix set. Use §f/matrix set§7 to anchor your Domain.";
 		}
-		int looped = loops.getOrDefault(player.getUUID(), 0);
+		PlayerSnapshot snap = m.player;
 		double load = burden.getOrDefault(player.getUUID(), 0.0);
 		return String.format(
 				"§dMatrix §7at [%.0f, %.0f, %.0f] in %s, Domain radius %d. §f%d§7 loop%s so far. §8(burden %.1f)",
 				snap.x, snap.y, snap.z, snap.dimension.identifier(), snap.radius,
-				looped, looped == 1 ? "" : "s", load);
+				m.loops, m.loops == 1 ? "" : "s", load);
+	}
+
+	/** The player's remembered loops, newest last — their "memory" of how they keep dying. */
+	public String history(ServerPlayer player) {
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
+			return "§7No Matrix set — no loops to remember.";
+		}
+		if (m.history.isEmpty()) {
+			return "§7You haven't been returned yet — no loops to remember.";
+		}
+		StringBuilder sb = new StringBuilder("§dYour remembered loops:");
+		for (LoopRecord r : m.history) {
+			sb.append(String.format("\n§7 Loop §f%d§7 — Day §f%d§7, burden §f%.1f§7: §8%s",
+					r.loopNumber(), r.day(), r.burden(), r.cause()));
+		}
+		return sb.toString();
 	}
 
 	/**
 	 * Single-player robustness: a player's UUID can differ between launches (dev client uses a random
 	 * {@code Player###} name; offline/renamed accounts change too), which would orphan the UUID-keyed
-	 * Matrix. Single-player has one human, so on join we adopt any orphaned saved Matrix.
+	 * Matrix. Single-player has one human, so on join we adopt the most-invested orphaned Matrix.
 	 */
 	public void onPlayerJoin(MinecraftServer server, ServerPlayer player) {
 		UUID id = player.getUUID();
-		if (snapshots.containsKey(id) || snapshots.isEmpty()) {
+		if (matrices.containsKey(id) || matrices.isEmpty()) {
 			return;
 		}
 		if (!server.isSingleplayer() || server.isPublished()) {
 			return;
 		}
-		UUID orphan = snapshots.keySet().iterator().next();
+		// Prefer the Matrix with the most loops, so a stray orphan can't shadow the real save.
+		UUID orphan = null;
+		int best = -1;
+		for (Map.Entry<UUID, Matrix> e : matrices.entrySet()) {
+			if (e.getValue().loops > best) {
+				best = e.getValue().loops;
+				orphan = e.getKey();
+			}
+		}
+		if (orphan == null) {
+			return;
+		}
 		rekey(orphan, id);
 		AuthorityDomain.LOGGER.info(
-				"[Authority: Domain] Re-bound a saved Matrix to the current player (UUID changed across relaunch): {} -> {}.",
-				orphan, id);
+				"[Authority: Domain] Re-bound a saved Matrix to the current player (UUID changed across relaunch): {} -> {} ({} loops).",
+				orphan, id, best);
 		flush(server.registryAccess());
 	}
 
-	/** Move every per-player Matrix entry from one UUID to another (used when adopting an orphan). */
+	/** Move a player's Matrix + burden from one UUID to another (used when adopting an orphan). */
 	private void rekey(UUID from, UUID to) {
 		if (from.equals(to)) {
 			return;
 		}
-		moveEntry(snapshots, from, to);
-		moveEntry(entities, from, to);
-		moveEntry(containers, from, to);
-		moveEntry(worldState, from, to);
-		moveEntry(loops, from, to);
-		moveEntry(burden, from, to);
-		moveEntry(lastDeath, from, to);
-		if (pendingLoop.remove(from)) {
-			pendingLoop.add(to);
+		Matrix m = matrices.remove(from);
+		if (m != null) {
+			dropBossBar(m); // the meter re-binds to the new player on the next tick
+			matrices.put(to, m);
 		}
-	}
-
-	private static <V> void moveEntry(Map<UUID, V> map, UUID from, UUID to) {
-		V value = map.remove(from);
-		if (value != null) {
-			map.put(to, value);
+		Double b = burden.remove(from);
+		if (b != null) {
+			burden.put(to, b);
 		}
 	}
 
 	// ---- persistence ----------------------------------------------------------------------
 
-	/** Bind the disk store on server start and repopulate any saved Matrix. */
+	/**
+	 * Bind the disk store on server start and repopulate any saved Matrix. Each snapshot layer is
+	 * deserialized in its own try/catch: one corrupt layer (an unknown item, a removed block) is
+	 * dropped with a specific log line instead of discarding the whole Matrix — so a hard-won loop
+	 * count and burden survive a single bad layer.
+	 */
 	public void bindStore(MatrixStore store, HolderLookup.Provider provider) {
 		this.store = store;
-		for (MatrixStore.MatrixData md : store.matrices()) {
+		List<MatrixStore.MatrixData> saved = store.matrices();
+		if (saved.size() > 1) {
+			AuthorityDomain.LOGGER.warn(
+					"[Authority: Domain] {} saved Matrices found; the block journal is single-player only, so only one journal is kept.",
+					saved.size());
+		}
+		for (MatrixStore.MatrixData md : saved) {
+			UUID id = md.owner();
+			if (md.schemaVersion() > MatrixStore.CURRENT_SCHEMA) {
+				AuthorityDomain.LOGGER.warn(
+						"[Authority: Domain] Matrix {} was saved by a newer version (schema {} > {}); loading it best-effort.",
+						id, md.schemaVersion(), MatrixStore.CURRENT_SCHEMA);
+			}
+			PlayerSnapshot ps;
 			try {
-				UUID id = md.owner();
-				snapshots.put(id, PlayerSnapshot.fromTag(provider, md.player()));
-				entities.put(id, EntitySnapshot.fromTag(provider, md.entities()));
-				containers.put(id, ContainerSnapshot.fromTag(provider, md.containers()));
-				worldState.put(id, WorldStateSnapshot.fromTag(provider, md.world()));
-				loops.put(id, md.loops());
-				burden.put(id, md.burden());
-				BlockJournal.loadFrom(provider, md.journal());
+				ps = PlayerSnapshot.fromTag(provider, md.player());
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error(
-						"[Authority: Domain] Could not load a saved Matrix (incompatible data?); dropping it.", ex);
+						"[Authority: Domain] Player layer for Matrix {} is unreadable; dropping this Matrix.", id, ex);
+				continue; // no player anchor = no Matrix; the rest is meaningless without it
 			}
+			Matrix m = new Matrix(ps);
+			try {
+				m.entities = EntitySnapshot.fromTag(provider, md.entities());
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity layer for Matrix {} dropped (corrupt).", id, ex);
+			}
+			try {
+				m.containers = ContainerSnapshot.fromTag(provider, md.containers());
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Container layer for Matrix {} dropped (corrupt).", id, ex);
+			}
+			try {
+				m.world = WorldStateSnapshot.fromTag(provider, md.world());
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] World layer for Matrix {} dropped (corrupt).", id, ex);
+			}
+			m.loops = md.loops();
+			burden.put(id, md.burden());
+			try {
+				BlockJournal.loadFrom(provider, md.journal());
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Block journal for Matrix {} dropped (corrupt).", id, ex);
+			}
+			matrices.put(id, m);
 		}
 	}
 
@@ -644,20 +617,19 @@ public final class SnapshotManager {
 		}
 		List<MatrixStore.MatrixData> list = new ArrayList<>();
 		CompoundTag journalTag = BlockJournal.toTag(provider);
-		for (Map.Entry<UUID, PlayerSnapshot> e : snapshots.entrySet()) {
+		for (Map.Entry<UUID, Matrix> e : matrices.entrySet()) {
 			UUID id = e.getKey();
-			EntitySnapshot ent = entities.get(id);
-			ContainerSnapshot cont = containers.get(id);
-			WorldStateSnapshot world = worldState.get(id);
+			Matrix m = e.getValue();
 			list.add(new MatrixStore.MatrixData(
 					id,
-					e.getValue().toTag(provider),
-					ent != null ? ent.toTag(provider) : new CompoundTag(),
-					world != null ? world.toTag(provider) : new CompoundTag(),
+					m.player.toTag(provider),
+					m.entities != null ? m.entities.toTag(provider) : new CompoundTag(),
+					m.world != null ? m.world.toTag(provider) : new CompoundTag(),
 					journalTag,
-					loops.getOrDefault(id, 0),
-					cont != null ? cont.toTag(provider) : new CompoundTag(),
-					burden.getOrDefault(id, 0.0)));
+					m.loops,
+					m.containers != null ? m.containers.toTag(provider) : new CompoundTag(),
+					burden.getOrDefault(id, 0.0),
+					MatrixStore.CURRENT_SCHEMA));
 		}
 		store.set(list);
 	}
@@ -665,7 +637,7 @@ public final class SnapshotManager {
 	/** Periodic flush (~every 30s while a Matrix is active) for crash/quit safety, plus burden decay. */
 	public void tickPersistence(MinecraftServer server) {
 		decayBurden();
-		if (store == null || snapshots.isEmpty()) {
+		if (store == null || matrices.isEmpty()) {
 			return;
 		}
 		if (++flushTicks >= 600) {
@@ -674,7 +646,7 @@ public final class SnapshotManager {
 		}
 	}
 
-	/** Each tick, ease every Matrix's mental burden back toward zero at the configured rate. */
+	/** Each tick, ease every player's mental burden back toward zero at the configured rate. */
 	private void decayBurden() {
 		if (burden.isEmpty()) {
 			return;

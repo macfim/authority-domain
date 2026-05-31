@@ -45,6 +45,11 @@ public final class WorldStateSnapshot {
 				.getOrThrow(WorldClocks.OVERWORLD);
 	}
 
+	/** The world's current day number (total clock ticks / 24000), for the loop-memory log. */
+	public static long currentDay(ServerLevel level) {
+		return level.clockManager().getTotalTicks(overworldClock(level)) / 24000L;
+	}
+
 	public static WorldStateSnapshot capture(ServerLevel level) {
 		WeatherData weather = level.getWeatherData();
 		return new WorldStateSnapshot(

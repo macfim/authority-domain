@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
+import com.authority.domain.config.DomainConfig;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -28,6 +29,10 @@ import net.minecraft.world.level.storage.TagValueOutput;
  * <p>The cube snapshot restores entities near the Matrix to their exact set-time state; this journal
  * is the safety net for everything else: any creature that died during the loop and isn't otherwise
  * restored is recreated at full health where it fell. In-memory only (not persisted across relog).
+ *
+ * <p>By default (config {@code reviveOnlyPlayerKills}) only deaths YOU caused are recorded, so
+ * lure-and-kill still rewinds while a passive mob farm running beside an armed Matrix is not
+ * resurrected every loop. A cap ({@code reviveJournalCap}) bounds memory and mass-revive.
  */
 public final class EntityReviveJournal {
 	private record Dead(ResourceKey<Level> dim, CompoundTag nbt) {
@@ -35,27 +40,48 @@ public final class EntityReviveJournal {
 
 	private static final Map<UUID, Dead> DEAD = new HashMap<>();
 	private static boolean active = false;
+	private static boolean warnedCap = false;
 
 	private EntityReviveJournal() {
 	}
 
 	public static void arm() {
 		DEAD.clear();
+		warnedCap = false;
 		active = true;
 	}
 
 	public static void disarm() {
 		active = false;
 		DEAD.clear();
+		warnedCap = false;
 	}
 
 	public static boolean isActive() {
 		return active;
 	}
 
-	/** Capture a dying creature's whole stack so it can be re-created on the next loop. */
-	public static void recordDeath(LivingEntity entity) {
+	/**
+	 * Capture a dying creature's whole stack so it can be re-created on the next loop.
+	 *
+	 * @param playerCaused whether the player (directly or via a projectile/pet) caused this death;
+	 *                     gated by {@code reviveOnlyPlayerKills}.
+	 */
+	public static void recordDeath(LivingEntity entity, boolean playerCaused) {
 		if (!active || entity instanceof Player) {
+			return;
+		}
+		DomainConfig cfg = DomainConfig.get();
+		if (cfg.reviveOnlyPlayerKills && !playerCaused) {
+			return; // a passive/environmental kill (e.g. a mob farm) — don't resurrect it every loop
+		}
+		if (DEAD.size() >= Math.max(1, cfg.reviveJournalCap)) {
+			if (!warnedCap) {
+				warnedCap = true;
+				AuthorityDomain.LOGGER.warn(
+						"[Authority: Domain] Revive journal reached its cap ({}); further kills won't be revived this loop.",
+						cfg.reviveJournalCap);
+			}
 			return;
 		}
 		if (!(entity.level() instanceof ServerLevel serverLevel)) {
@@ -105,5 +131,6 @@ public final class EntityReviveJournal {
 			}
 		}
 		DEAD.clear();
+		warnedCap = false;
 	}
 }

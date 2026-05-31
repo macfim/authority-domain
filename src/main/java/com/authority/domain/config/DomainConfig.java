@@ -45,6 +45,12 @@ public final class DomainConfig {
 	public double burdenRecoverPerMinute = 1.0;
 	/** Experience levels burned per loop (0 = off). */
 	public int xpTollLevels = 0;
+	/**
+	 * Accessibility: replace the screen-darkening Darkness/camera-warping Nausea toll with non-visual
+	 * equivalents (Slowness + Weakness) for photosensitive or low-vision play. The mental weight is still
+	 * exacted — it is simply communicated through a felt frailty rather than a visual effect.
+	 */
+	public boolean accessibleToll = false;
 
 	// --- A harder world: more mobs to fight (the loop refights whatever you anchor on) ---
 	/** Spawn extra hostiles near you in dark spots as you explore, so dangerous groups actually form. */
@@ -60,6 +66,12 @@ public final class DomainConfig {
 	/** Strength of that empowerment as a tier (1 = I … 5); 0 disables it. */
 	public int mobStrength = 1;
 
+	// --- The revive journal (creatures killed away from the cube still return on a loop) ---
+	/** Only revive creatures whose death YOU caused — keeps lure-and-kill, ignores passive mob farms. */
+	public boolean reviveOnlyPlayerKills = true;
+	/** Cap on creatures the revive journal tracks per loop (memory + mass-revive guard). */
+	public int reviveJournalCap = 256;
+
 	// --- Feedback / immersion ---
 	public boolean rememberDeathCause = true;
 	public boolean boundaryParticles = true;
@@ -67,6 +79,22 @@ public final class DomainConfig {
 	public int boundaryWarnDistance = 8;
 	/** Sound + particle burst on a loop. */
 	public boolean loopCue = true;
+	/** Let the loop cue's pitch descend as the burden climbs, so each return feels heavier. */
+	public boolean loopCueHeartbeat = true;
+	/** Immersive "spoken word" flavour text on /matrix set and the loop whisper. */
+	public boolean flavorText = true;
+
+	// --- Burden visibility (a felt, on-screen mental weight) ---
+	/** Show a boss-bar burden meter (loop count + burden) while a Matrix is armed. */
+	public boolean burdenBar = true;
+	/** Burden value at which the meter reads full. */
+	public double burdenBarScale = 10.0;
+
+	// --- Loop memory ---
+	/** Remember recent loops (death cause + burden) for /matrix history. In-memory; resets on relog. */
+	public boolean loopHistory = true;
+	/** How many recent loops to remember. */
+	public int loopHistoryMax = 30;
 
 	public static DomainConfig get() {
 		return instance;

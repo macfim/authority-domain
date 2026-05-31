@@ -111,22 +111,51 @@ public final class EntitySnapshot {
 	}
 
 	/**
-	 * Rewind the Domain's entities: remove the current set (cube contents + any wandered-out
-	 * member by saved UUID), then recreate each saved stack with its original UUIDs. Every mob in the
-	 * cube at set-time is restored to that exact state — full health, original spot — so on each death
-	 * you refight the same foes you anchored on, until you finally clear them in a single life.
+	 * Rewind the Domain's entities: recreate each saved stack with its original UUIDs, removing the
+	 * current set as we go. Every mob in the cube at set-time is restored to that exact state — full
+	 * health, original spot — so on each death you refight the same foes you anchored on, until you
+	 * finally clear them in a single life.
+	 *
+	 * <p>Ordering is deliberate to never LOSE an entity: we first build the replacements from NBT
+	 * <em>before</em> discarding anything. Only stacks that successfully rebuild get their live
+	 * originals discarded; a stack whose NBT can't be recreated leaves its live original in place
+	 * (the best available fallback) instead of vanishing.
 	 */
 	public void restore(ServerLevel level, AABB cube) {
-		// ---- (1) Discard everything we are about to replace, BEFORE adding anything. ----
-		Set<UUID> toRemove = new HashSet<>();
+		HolderLookup.Provider provider = level.registryAccess();
 
-		// (a) Whatever non-player entities are sitting in the cube right now.
-		for (Entity e : level.getEntitiesOfClass(Entity.class, cube, e -> !(e instanceof Player))) {
-			toRemove.add(e.getUUID());
+		// ---- (1) Pre-build every saved stack from NBT, BEFORE discarding anything. ----
+		List<Entity> recreated = new ArrayList<>(saved.size());
+		Set<UUID> willReplace = new HashSet<>(); // every UUID of a stack we can actually rebuild
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			for (SavedEntity entry : saved) {
+				ValueInput in = TagValueInput.create(reporter, provider, entry.tag);
+				Optional<Entity> created = EntityType.create(in, level, EntitySpawnReason.LOAD);
+				if (created.isEmpty()) {
+					AuthorityDomain.LOGGER.warn(
+							"[Authority: Domain] Could not recreate a saved entity stack {}; leaving the live one in place.",
+							entry.stackUuids);
+					continue;
+				}
+				recreated.add(created.get());
+				willReplace.addAll(entry.stackUuids);
+			}
 		}
-		// (b) Every saved UUID (root + passengers) wherever it drifted to — clears the collision
-		//     that would otherwise make tryAddFreshEntityWithPassengers a silent no-op.
-		toRemove.addAll(allSavedUuids);
+
+		// ---- (2) Discard what we are about to replace. ----
+		Set<UUID> toRemove = new HashSet<>();
+		// (a) Non-player entities sitting in the cube now, EXCEPT a saved-stack original we failed to
+		//     rebuild — keep that one rather than delete it with nothing to put back.
+		for (Entity e : level.getEntitiesOfClass(Entity.class, cube, e -> !(e instanceof Player))) {
+			UUID uuid = e.getUUID();
+			if (!allSavedUuids.contains(uuid) || willReplace.contains(uuid)) {
+				toRemove.add(uuid);
+			}
+		}
+		// (b) Every UUID of a rebuildable stack wherever it drifted — clears the collision that would
+		//     otherwise make tryAddFreshEntityWithPassengers a silent no-op.
+		toRemove.addAll(willReplace);
 
 		for (UUID id : toRemove) {
 			Entity e = level.getEntityInAnyDimension(id);
@@ -135,23 +164,13 @@ public final class EntitySnapshot {
 			}
 		}
 
-		// ---- (2) Recreate each saved root stack and add it whole, preserving UUIDs. ----
-		HolderLookup.Provider provider = level.registryAccess();
-		try (ProblemReporter.ScopedCollector reporter =
-				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
-			for (SavedEntity entry : saved) {
-				ValueInput in = TagValueInput.create(reporter, provider, entry.tag);
-				Optional<Entity> created = EntityType.create(in, level, EntitySpawnReason.LOAD);
-				if (created.isEmpty()) {
-					continue;
-				}
-				Entity root = created.get();
-				if (!level.tryAddFreshEntityWithPassengers(root)) {
-					AuthorityDomain.LOGGER.warn(
-							"[Authority: Domain] Refused to re-add entity stack {} (UUID still present?)",
-							root.getUUID());
-					root.discard();
-				}
+		// ---- (3) Add the rebuilt stacks whole, preserving UUIDs. ----
+		for (Entity root : recreated) {
+			if (!level.tryAddFreshEntityWithPassengers(root)) {
+				AuthorityDomain.LOGGER.warn(
+						"[Authority: Domain] Refused to re-add entity stack {} (UUID still present?)",
+						root.getUUID());
+				root.discard();
 			}
 		}
 	}

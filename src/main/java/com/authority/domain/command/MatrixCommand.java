@@ -14,8 +14,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Registers {@code /matrix set|clear|status|radius|config}. The Matrix is set by a spoken command
- * (no item), matching Aldebaran's "say a word" activation.
+ * Registers {@code /matrix set|clear|status|show|history|radius|preset|config}. The Matrix is set by
+ * a spoken command (no item), matching Aldebaran's "say a word" activation.
  */
 public final class MatrixCommand {
 	private MatrixCommand() {
@@ -26,13 +26,17 @@ public final class MatrixCommand {
 				.then(Commands.literal("set").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					AuthorityDomain.SNAPSHOTS.capture(player);
-					player.sendSystemMessage(Component.literal("§dMatrix set"), true);
+					player.sendSystemMessage(Component.translatable(DomainConfig.get().flavorText
+							? "authority_domain.set.flavor"
+							: "authority_domain.set.plain"), true);
 					return 1;
 				}))
 				.then(Commands.literal("clear").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					AuthorityDomain.SNAPSHOTS.clear(player);
-					player.sendSystemMessage(Component.literal("§7Matrix cleared"), true);
+					player.sendSystemMessage(Component.translatable(DomainConfig.get().flavorText
+							? "authority_domain.clear.flavor"
+							: "authority_domain.clear.plain"), true);
 					return 1;
 				}))
 				.then(Commands.literal("status").executes(ctx -> {
@@ -42,13 +46,20 @@ public final class MatrixCommand {
 							false);
 					return 1;
 				}))
+				.then(Commands.literal("history").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					ctx.getSource().sendSuccess(
+							() -> Component.literal(AuthorityDomain.SNAPSHOTS.history(player)),
+							false);
+					return 1;
+				}))
 				.then(Commands.literal("show").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					if (AuthorityDomain.SNAPSHOTS.showBoundary(player)) {
-						player.sendSystemMessage(Component.literal("§dShowing Domain edge"), true);
+						player.sendSystemMessage(Component.translatable("authority_domain.show"), true);
 						return 1;
 					}
-					player.sendSystemMessage(Component.literal("§cNo Matrix set"), true);
+					player.sendSystemMessage(Component.translatable("authority_domain.no_matrix"), true);
 					return 0;
 				}))
 				.then(Commands.literal("radius")
@@ -60,9 +71,13 @@ public final class MatrixCommand {
 									DomainConfig.get().defaultRadius = blocks;
 									DomainConfig.save();
 									player.sendSystemMessage(
-											Component.literal("§dRadius §f" + blocks), true);
+											Component.translatable("authority_domain.radius", blocks), true);
 									return 1;
 								})))
+				.then(Commands.literal("preset")
+						.then(Commands.argument("name", StringArgumentType.word())
+								.executes(ctx -> applyPreset(ctx.getSource(),
+										StringArgumentType.getString(ctx, "name")))))
 				.then(Commands.literal("config")
 						.executes(ctx -> printConfig(ctx.getSource()))
 						.then(Commands.argument("key", StringArgumentType.word())
@@ -77,6 +92,55 @@ public final class MatrixCommand {
 				|| v.equalsIgnoreCase("yes");
 	}
 
+	/**
+	 * Apply one of the curated difficulty presets. Each communicates an intended experience without the
+	 * player having to learn 20-odd keys; every value stays overridable afterwards with /matrix config.
+	 */
+	private static int applyPreset(CommandSourceStack src, String name) {
+		DomainConfig c = DomainConfig.get();
+		switch (name.toLowerCase(Locale.ROOT)) {
+			case "easy" -> {
+				// Sandbox the loop: rewind everything, but no pressure — learn the mechanics in peace.
+				c.rewindToll = false;
+				c.xpTollLevels = 0;
+				c.denserSpawns = false;
+				c.strongerMobs = false;
+				c.burdenRecoverPerMinute = 3.0;
+			}
+			case "lore" -> {
+				// The intended Re:Zero experience: burden accumulates, dread sets in, the world bites back.
+				c.rewindToll = true;
+				c.tollDarknessAfterLoops = 5;
+				c.burdenRecoverPerMinute = 1.0;
+				c.xpTollLevels = 0;
+				c.denserSpawns = true;
+				c.strongerMobs = true;
+				c.mobStrength = 1;
+				c.boundaryWarnDistance = 8;
+			}
+			case "hardcore" -> {
+				// Every death costs, dread comes fast, the foes you anchor on punish carelessness.
+				c.rewindToll = true;
+				c.tollDarknessAfterLoops = 2;
+				c.burdenRecoverPerMinute = 0.2;
+				c.xpTollLevels = 2;
+				c.denserSpawns = true;
+				c.strongerMobs = true;
+				c.mobStrength = 3;
+				c.boundaryWarnDistance = 4;
+			}
+			default -> {
+				src.sendFailure(Component.translatable("authority_domain.preset.unknown", name));
+				return 0;
+			}
+		}
+		AuthorityDomain.SNAPSHOTS.setRadius(c.defaultRadius);
+		DomainConfig.save();
+		src.sendSuccess(() -> Component.translatable(
+				"authority_domain.preset.applied", name.toLowerCase(Locale.ROOT)), false);
+		return 1;
+	}
+
 	private static int applyConfig(CommandSourceStack src, String key, String value) {
 		DomainConfig c = DomainConfig.get();
 		try {
@@ -85,6 +149,7 @@ public final class MatrixCommand {
 				case "darknessafter" -> c.tollDarknessAfterLoops = Integer.parseInt(value);
 				case "burdenrecover" -> c.burdenRecoverPerMinute = Double.parseDouble(value);
 				case "xptoll" -> c.xpTollLevels = Integer.parseInt(value);
+				case "accessibletoll" -> c.accessibleToll = parseBool(value);
 				case "dimtravel" -> c.allowDimensionTravel = parseBool(value);
 				case "rewindtime" -> c.rewindTime = parseBool(value);
 				case "rewindweather" -> c.rewindWeather = parseBool(value);
@@ -94,44 +159,56 @@ public final class MatrixCommand {
 				case "boundary" -> c.boundaryParticles = parseBool(value);
 				case "warndistance" -> c.boundaryWarnDistance = Integer.parseInt(value);
 				case "loopcue" -> c.loopCue = parseBool(value);
+				case "loopcueheartbeat" -> c.loopCueHeartbeat = parseBool(value);
+				case "flavortext" -> c.flavorText = parseBool(value);
 				case "deathmemory" -> c.rememberDeathCause = parseBool(value);
+				case "burdenbar" -> c.burdenBar = parseBool(value);
+				case "burdenbarscale" -> c.burdenBarScale = Math.max(0.1, Double.parseDouble(value));
+				case "loophistory" -> c.loopHistory = parseBool(value);
+				case "loophistorymax" -> c.loopHistoryMax = Math.max(1, Math.min(200, Integer.parseInt(value)));
+				case "reviveplayerkills" -> c.reviveOnlyPlayerKills = parseBool(value);
+				case "revivecap" -> c.reviveJournalCap = Math.max(1, Math.min(4096, Integer.parseInt(value)));
 				case "denserspawns" -> c.denserSpawns = parseBool(value);
 				case "maxmobs" -> c.denserSpawnsMax = Math.max(0, Math.min(100, Integer.parseInt(value)));
 				case "allowcreepers" -> c.denserSpawnsCreepers = parseBool(value);
 				case "strongermobs" -> c.strongerMobs = parseBool(value);
 				case "mobstrength" -> c.mobStrength = Math.max(0, Math.min(5, Integer.parseInt(value)));
 				case "radius" -> {
-					c.defaultRadius = Integer.parseInt(value);
+					c.defaultRadius = Math.max(8, Math.min(256, Integer.parseInt(value)));
 					AuthorityDomain.SNAPSHOTS.setRadius(c.defaultRadius);
 				}
 				default -> {
-					src.sendFailure(Component.literal(
-							"§cUnknown setting '" + key + "'. Type §f/matrix config§c to list them."));
+					src.sendFailure(Component.translatable("authority_domain.config.unknown", key));
 					return 0;
 				}
 			}
 		} catch (NumberFormatException e) {
-			src.sendFailure(Component.literal("§c'" + value + "' is not a valid number for '" + key + "'."));
+			src.sendFailure(Component.translatable("authority_domain.config.nan", value, key));
 			return 0;
 		}
 		DomainConfig.save();
-		src.sendSuccess(() -> Component.literal("§d" + key + " §7= §f" + value + "§7  (saved)."), false);
+		src.sendSuccess(() -> Component.translatable("authority_domain.config.saved", key, value), false);
 		return 1;
 	}
 
 	private static int printConfig(CommandSourceStack src) {
 		DomainConfig c = DomainConfig.get();
-		String msg = "§dAuthority: Domain §7— /matrix config <key> <value>:\n"
+		String msg = "§dAuthority: Domain §7— /matrix config <key> <value>  (or /matrix preset <easy|lore|hardcore>):\n"
 				+ "§7 toll=§f" + c.rewindToll + " §7darknessAfter=§f" + c.tollDarknessAfterLoops
-				+ " §7burdenRecover=§f" + c.burdenRecoverPerMinute + " §7xpToll=§f" + c.xpTollLevels + "\n"
+				+ " §7burdenRecover=§f" + c.burdenRecoverPerMinute + " §7xpToll=§f" + c.xpTollLevels
+				+ " §7accessibleToll=§f" + c.accessibleToll + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather
 				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers
 				+ "§7,§fblocks=" + c.rewindBlocks + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
-				+ " §7loopCue=§f" + c.loopCue
-				+ " §7deathMemory=§f" + c.rememberDeathCause + " §7radius=§f" + c.defaultRadius + "\n"
-				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
+				+ " §7loopCue=§f" + c.loopCue + " §7loopCueHeartbeat=§f" + c.loopCueHeartbeat
+				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause + "\n"
+				+ "§7 burdenBar=§f" + c.burdenBar + " §7burdenBarScale=§f" + c.burdenBarScale
+				+ " §7loopHistory=§f" + c.loopHistory + " §7loopHistoryMax=§f" + c.loopHistoryMax
+				+ " §7radius=§f" + c.defaultRadius + "\n"
+				+ "§7 revivePlayerKills=§f" + c.reviveOnlyPlayerKills + " §7reviveCap=§f" + c.reviveJournalCap
+				+ " §7denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
 				+ " §7allowCreepers=§f" + c.denserSpawnsCreepers
 				+ " §7strongerMobs=§f" + c.strongerMobs + " §7mobStrength=§f" + c.mobStrength;
 		src.sendSuccess(() -> Component.literal(msg), false);

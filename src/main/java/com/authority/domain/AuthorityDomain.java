@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,9 +57,12 @@ public class AuthorityDomain implements ModInitializer {
 
 		// While a Matrix is armed, journal every non-player creature that dies (any dimension) so a
 		// loop can revive the ones the cube snapshot misses — e.g. a mob you lured far away and killed.
+		// We pass whether the PLAYER caused the kill so the journal can (by default) ignore passive /
+		// environmental deaths like a mob farm running beside an armed Matrix.
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
 			if (EntityReviveJournal.isActive() && !(entity instanceof ServerPlayer)) {
-				EntityReviveJournal.recordDeath(entity);
+				boolean playerCaused = damageSource.getEntity() instanceof Player;
+				EntityReviveJournal.recordDeath(entity, playerCaused);
 			}
 		});
 
@@ -66,11 +70,17 @@ public class AuthorityDomain implements ModInitializer {
 		// scheduled loop restore; otherwise enforce the Domain leash and keep the world dense.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-				if (SNAPSHOTS.consumePendingLoop(player)) {
-					SNAPSHOTS.restore(player);
-				} else {
-					SNAPSHOTS.tickBoundary(player);
-					SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
+				try {
+					if (SNAPSHOTS.consumePendingLoop(player)) {
+						SNAPSHOTS.restore(player);
+					} else {
+						SNAPSHOTS.tickBoundary(player);
+						SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
+					}
+				} catch (Exception ex) {
+					// One player's loop/tick blowing up must never stall the server tick for everyone
+					// else (or the next tick). restore() already isolates each phase; this is a backstop.
+					LOGGER.error("[Authority: Domain] Tick handling failed for {}.", player.getName().getString(), ex);
 				}
 			}
 			SNAPSHOTS.tickPersistence(server);

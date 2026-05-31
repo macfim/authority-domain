@@ -9,31 +9,34 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
+import com.authority.domain.config.DomainConfig;
 import com.authority.domain.journal.BlockJournal;
+import com.authority.domain.journal.EntityReviveJournal;
 import com.authority.domain.persist.MatrixStore;
 import com.authority.domain.world.WorldStateSnapshot;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Stores each player's active Matrix and performs the loop-back on death.
- *
- * <p>v0 restores player health, position and facing. The Domain radius mirrors Aldebaran's
- * Authority being a bounded territory rather than the whole world.
+ * Stores each player's active Matrix and performs the loop-back on death — restoring the player,
+ * the world's blocks/containers (every dimension), the entities, and time/weather to the anchored
+ * moment, with a configurable toll for each forced redo.
  */
 public final class SnapshotManager {
-	/**
-	 * Default Domain radius in blocks — the leash half-extent (how far you can stray from the
-	 * Matrix before it collapses) and the area mobs/items rewind within. Blocks rewind unbounded
-	 * via the journal, so this only limits roaming + the entity area. Tunable with /matrix radius.
-	 */
+	/** Built-in default Domain radius (the leash half-extent); overridden by config + /matrix radius. */
 	public static final int DEFAULT_RADIUS = 48;
 
 	/** Current configurable Domain radius; applies to the next /matrix set. */
@@ -44,6 +47,8 @@ public final class SnapshotManager {
 	private final Map<UUID, WorldStateSnapshot> worldState = new HashMap<>();
 	/** How many times each Matrix has looped back (deaths returned), shown so you needn't count. */
 	private final Map<UUID, Integer> loops = new HashMap<>();
+	/** Last death cause per player, shown on the next loop ("you remember dying to…"). */
+	private final Map<UUID, Component> lastDeath = new HashMap<>();
 	/** Players whose death was vetoed this tick; their loop restore runs at end-of-tick. */
 	private final Set<UUID> pendingLoop = new HashSet<>();
 
@@ -51,21 +56,40 @@ public final class SnapshotManager {
 	private MatrixStore store;
 	private int flushTicks;
 
-	/** Anchor the Matrix: snapshot the player + entities + time/weather, and ARM the block journal. */
+	/** Apply the configured default radius (called once after the config loads). */
+	public void initRadiusFromConfig() {
+		setRadius(DomainConfig.get().defaultRadius);
+	}
+
+	/** Anchor the Matrix: snapshot the player + (optionally) entities + time/weather, and ARM the journals. */
 	public void capture(ServerPlayer player) {
 		UUID id = player.getUUID();
 		ServerLevel level = player.level();
+		DomainConfig cfg = DomainConfig.get();
+
 		snapshots.put(id, PlayerSnapshot.capture(player, radius));
-		entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius)));
-		worldState.put(id, WorldStateSnapshot.capture(level));
+		if (cfg.rewindEntities) {
+			entities.put(id, EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius)));
+		} else {
+			entities.remove(id);
+		}
+		if (cfg.rewindTime || cfg.rewindWeather) {
+			worldState.put(id, WorldStateSnapshot.capture(level));
+		} else {
+			worldState.remove(id);
+		}
 		loops.put(id, 0); // a fresh anchor starts a fresh loop count
+		lastDeath.remove(id);
+
 		// Single-player has one Matrix; drop any stale entries left by old (different-UUID) sessions.
 		MinecraftServer server = level.getServer();
 		if (server != null && server.isSingleplayer() && !server.isPublished()) {
 			retainOnly(id);
 		}
-		// Begin journaling every block change in this dimension until the loop or /matrix clear.
-		BlockJournal.arm(level.dimension());
+
+		// Begin journaling block changes (every dimension) and entity deaths until the loop or clear.
+		BlockJournal.arm();
+		EntityReviveJournal.arm();
 		flush(level.registryAccess());
 	}
 
@@ -76,6 +100,7 @@ public final class SnapshotManager {
 		entities.keySet().retainAll(only);
 		worldState.keySet().retainAll(only);
 		loops.keySet().retainAll(only);
+		lastDeath.keySet().retainAll(only);
 		pendingLoop.retainAll(only);
 	}
 
@@ -85,8 +110,10 @@ public final class SnapshotManager {
 		entities.remove(id);
 		worldState.remove(id);
 		loops.remove(id);
+		lastDeath.remove(id);
 		pendingLoop.remove(id);
 		BlockJournal.disarm();
+		EntityReviveJournal.disarm();
 		flush(player.level().registryAccess());
 	}
 
@@ -100,6 +127,13 @@ public final class SnapshotManager {
 		return pendingLoop.remove(player.getUUID());
 	}
 
+	/** Remember what killed the player, to whisper it back on the next loop. */
+	public void rememberDeath(ServerPlayer player, DamageSource source) {
+		if (DomainConfig.get().rememberDeathCause) {
+			lastDeath.put(player.getUUID(), source.getLocalizedDeathMessage(player));
+		}
+	}
+
 	public int getRadius() {
 		return radius;
 	}
@@ -111,8 +145,7 @@ public final class SnapshotManager {
 
 	/**
 	 * The Domain cube as an AABB, expanded by 1 on the max corner so it spans the full inclusive
-	 * (2*radius+1)^3 block volume that BlockSnapshot captures. Derived from the Matrix anchor so
-	 * capture and restore always use the exact same volume.
+	 * (2*radius+1)^3 block volume. Derived from the Matrix anchor so capture and restore match.
 	 */
 	private static AABB domainCube(BlockPos center, int radius) {
 		return new AABB(
@@ -124,13 +157,13 @@ public final class SnapshotManager {
 		return snapshots.containsKey(player.getUUID());
 	}
 
-	/** True when the player has a Matrix AND is currently inside its Domain (so death loops). */
+	/** True when the player has a Matrix AND is inside its Domain (loops are unlimited). */
 	public boolean shouldLoop(ServerPlayer player) {
 		PlayerSnapshot snap = snapshots.get(player.getUUID());
 		return snap != null && isInsideDomain(player, snap);
 	}
 
-	/** Whether the player is within the Domain cube of this snapshot, in the same dimension. */
+	/** Whether the player is physically within the Domain cube of this snapshot, same dimension. */
 	private boolean isInsideDomain(ServerPlayer player, PlayerSnapshot snap) {
 		if (!player.level().dimension().equals(snap.dimension)) {
 			return false;
@@ -141,24 +174,96 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Called every server tick: if the player strays beyond their Domain it collapses and the
-	 * Matrix is cleared — mirroring how Al's Domain is undone when he strays too far from it.
+	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse), render the
+	 * boundary as you near the edge, and trail the Witch's aura while a Matrix is armed. Travelling
+	 * to another dimension no longer collapses the Matrix when {@code allowDimensionTravel} is on.
 	 */
 	public void tickBoundary(ServerPlayer player) {
 		PlayerSnapshot snap = snapshots.get(player.getUUID());
 		if (snap == null) {
 			return;
 		}
-		if (!isInsideDomain(player, snap)) {
+		DomainConfig cfg = DomainConfig.get();
+		boolean sameDim = player.level().dimension().equals(snap.dimension);
+
+		if (sameDim) {
+			double worst = Math.max(Math.abs(player.getX() - snap.x),
+					Math.max(Math.abs(player.getY() - snap.y), Math.abs(player.getZ() - snap.z)));
+			if (worst > snap.radius) {
+				clear(player);
+				player.sendSystemMessage(Component.literal(
+						"§cYou have strayed beyond the Domain. §7The Matrix collapses."));
+				return;
+			}
+			if (cfg.boundaryParticles && (snap.radius - worst) <= cfg.boundaryWarnDistance
+					&& player.tickCount % 4 == 0) {
+				spawnBoundaryCurtain(player.level(), snap, player);
+				player.sendSystemMessage(Component.literal("§5The Domain strains against you…"), true);
+			}
+		} else if (!cfg.allowDimensionTravel) {
 			clear(player);
 			player.sendSystemMessage(Component.literal(
-					"§cYou have strayed beyond the Domain. §7The Matrix collapses."));
+					"§cYou have left the Domain's dimension. §7The Matrix collapses."));
+			return;
+		}
+
+		// The Domain's power lingers around you while a Matrix is armed (any dimension).
+		if (cfg.armedAura && player.tickCount % 6 == 0) {
+			player.level().sendParticles(ParticleTypes.PORTAL,
+					player.getX(), player.getY() + 1.0, player.getZ(), 2, 0.3, 0.6, 0.3, 0.0);
+		}
+	}
+
+	/** Spawn a curtain of particles along the nearest Domain face, so you can see the edge. */
+	private static void spawnBoundaryCurtain(ServerLevel level, PlayerSnapshot snap, ServerPlayer player) {
+		double r = snap.radius;
+		double cx = snap.x, cy = snap.y, cz = snap.z;
+		double px = player.getX(), py = player.getY(), pz = player.getZ();
+		double[] faceDist = {
+				px - (cx - r), (cx + r) - px,
+				py - (cy - r), (cy + r) - py,
+				pz - (cz - r), (cz + r) - pz };
+		int nearest = 0;
+		for (int i = 1; i < 6; i++) {
+			if (faceDist[i] < faceDist[nearest]) {
+				nearest = i;
+			}
+		}
+		int axis = nearest / 2; // 0=X, 1=Y, 2=Z
+		double faceVal = switch (nearest) {
+			case 0 -> cx - r;
+			case 1 -> cx + r;
+			case 2 -> cy - r;
+			case 3 -> cy + r;
+			case 4 -> cz - r;
+			default -> cz + r;
+		};
+		for (double u = -2; u <= 2; u++) {
+			for (double v = -1; v <= 2; v++) {
+				double x;
+				double y;
+				double z;
+				if (axis == 0) {
+					x = faceVal;
+					y = py + v;
+					z = pz + u;
+				} else if (axis == 1) {
+					x = px + u;
+					y = faceVal;
+					z = pz + v;
+				} else {
+					x = px + u;
+					y = py + v;
+					z = faceVal;
+				}
+				level.sendParticles(ParticleTypes.PORTAL, x, y, z, 1, 0.0, 0.0, 0.0, 0.0);
+			}
 		}
 	}
 
 	/**
-	 * A death that was not looped (the player was outside the Domain). The Authority could not
-	 * reach them, so the Matrix collapses with them.
+	 * A death that was not looped — the player died beyond the Domain's reach (outside the radius or
+	 * in another dimension). The Authority could not reach them, so the Matrix collapses with them.
 	 */
 	public void onRealDeath(ServerPlayer player) {
 		if (snapshots.containsKey(player.getUUID())) {
@@ -169,8 +274,9 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Loop back to the Matrix in strict order — world blocks + container contents (journal), then
-	 * entities, then time/weather, then the player last (so the player is never among rebuilt entities).
+	 * Loop back to the Matrix in strict order — world blocks/containers (every dimension), then
+	 * entities (cube + revive any creatures killed elsewhere), then time/weather, then the player.
+	 * Finally exact the price: the rewind toll, an optional XP toll, and a sensory cue.
 	 */
 	public void restore(ServerPlayer player) {
 		UUID id = player.getUUID();
@@ -179,22 +285,77 @@ public final class SnapshotManager {
 			return;
 		}
 		ServerLevel level = player.level();
+		MinecraftServer server = level.getServer();
+		DomainConfig cfg = DomainConfig.get();
+		ServerLevel anchorLevel = server != null ? server.getLevel(snap.dimension) : level;
+		if (anchorLevel == null) {
+			anchorLevel = level;
+		}
 
-		// Undo every journaled block/container change in the Matrix's dimension, anywhere.
-		BlockJournal.restore(level);
-		EntitySnapshot entity = entities.get(id);
-		if (entity != null) {
-			// Derive the cube from the stored Matrix anchor, not the player's death position.
-			entity.restore(level, domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius));
+		if (cfg.rewindBlocks && server != null) {
+			BlockJournal.restoreAll(server);
+		}
+		if (cfg.rewindEntities) {
+			EntitySnapshot entity = entities.get(id);
+			if (entity != null) {
+				entity.restore(anchorLevel, domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius));
+			}
+			if (server != null) {
+				EntityReviveJournal.reviveAll(server);
+			}
 		}
 		WorldStateSnapshot world = worldState.get(id);
-		if (world != null) {
-			world.restore(level);
+		if (world != null && (cfg.rewindTime || cfg.rewindWeather)) {
+			world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);
 		}
 		snap.restore(player);
 
-		// Quietly tally this return — no popup. The count is shown only on demand via /matrix status.
-		loops.merge(id, 1, Integer::sum);
+		// Tally this return, then exact the (mental) price — which grows with the loop count.
+		int count = loops.merge(id, 1, Integer::sum);
+		applyRewindToll(player, count);
+		if (cfg.xpTollLevels > 0) {
+			player.giveExperienceLevels(-cfg.xpTollLevels);
+		}
+		playLoopCue(player);
+
+		Component death = lastDeath.get(id);
+		if (death != null && cfg.rememberDeathCause) {
+			player.sendSystemMessage(Component.literal("§8✦ You remember dying: §7").append(death));
+		}
+	}
+
+	/**
+	 * The price of the redo is a growing MENTAL burden — faithful to how Aldebaran describes his
+	 * Domain (a mental weight, NOT Subaru's Witch-miasma; and no cap on loops). It scales with how
+	 * many times you've looped THIS Matrix: early deaths only leave you briefly disoriented, but as
+	 * they accumulate the dread (Darkness) sets in — short at first, lengthening each loop.
+	 */
+	private void applyRewindToll(ServerPlayer player, int loopCount) {
+		DomainConfig cfg = DomainConfig.get();
+		if (!cfg.rewindToll) {
+			return;
+		}
+		// Disorientation from the first loop on: brief, lengthening a little with the burden (cap 10s).
+		int nauseaSeconds = Math.min(3 + (loopCount - 1), 10);
+		player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, nauseaSeconds * 20, 0, false, false, true));
+		// Dread only begins once deaths accumulate, then starts as a flicker and grows (cap 12s).
+		int darknessAfter = Math.max(1, cfg.tollDarknessAfterLoops);
+		if (loopCount >= darknessAfter) {
+			int darknessSeconds = Math.min((loopCount - darknessAfter) * 2 + 2, 12);
+			player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, darknessSeconds * 20, 0, false, false, true));
+		}
+	}
+
+	/** A whoosh + reverse-portal burst so the rewind has a sensory beat. */
+	private void playLoopCue(ServerPlayer player) {
+		if (!DomainConfig.get().loopCue) {
+			return;
+		}
+		ServerLevel level = player.level();
+		level.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 0.7F, 0.6F);
+		level.sendParticles(ParticleTypes.REVERSE_PORTAL,
+				player.getX(), player.getY() + 1.0, player.getZ(), 40, 0.4, 0.8, 0.4, 0.05);
 	}
 
 	public String status(ServerPlayer player) {
@@ -210,25 +371,17 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Single-player robustness for "the Matrix should stay even if I quit the game and come back."
-	 *
-	 * <p>The Matrix is saved in the <em>world's</em> data, but it is keyed by the player's UUID — and
-	 * a UUID is not guaranteed stable across a full game restart. The dev client logs in as a random
-	 * {@code Player###} each launch, and an offline/renamed account changes too; either way the saved
-	 * Matrix would be "orphaned" (its owner no longer matches anyone who logs in). Within one game
-	 * session the in-memory maps survive, which is why Save&amp;Quit→re-enter worked but a full
-	 * restart did not.
-	 *
-	 * <p>Single-player has exactly one human, so on join we adopt any orphaned saved Matrix for the
-	 * connecting player — making the Matrix effectively belong to the world, as it should.
+	 * Single-player robustness: a player's UUID can differ between launches (dev client uses a random
+	 * {@code Player###} name; offline/renamed accounts change too), which would orphan the UUID-keyed
+	 * Matrix. Single-player has one human, so on join we adopt any orphaned saved Matrix.
 	 */
 	public void onPlayerJoin(MinecraftServer server, ServerPlayer player) {
 		UUID id = player.getUUID();
 		if (snapshots.containsKey(id) || snapshots.isEmpty()) {
-			return; // already this player's, or nothing saved to adopt
+			return;
 		}
 		if (!server.isSingleplayer() || server.isPublished()) {
-			return; // only auto-adopt in true single-player (never steal a Matrix on a LAN/multiplayer world)
+			return;
 		}
 		UUID orphan = snapshots.keySet().iterator().next();
 		rekey(orphan, id);
@@ -247,6 +400,7 @@ public final class SnapshotManager {
 		moveEntry(entities, from, to);
 		moveEntry(worldState, from, to);
 		moveEntry(loops, from, to);
+		moveEntry(lastDeath, from, to);
 		if (pendingLoop.remove(from)) {
 			pendingLoop.add(to);
 		}

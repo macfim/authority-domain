@@ -14,6 +14,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.Level;
@@ -27,12 +28,13 @@ import net.minecraft.world.level.storage.ValueInput;
 /**
  * The "time travel" change journal for blocks. While a Matrix is active, the first time any
  * position changes (via the {@code Level.setBlock} mixin) its ORIGINAL state — and block-entity
- * NBT, if any — is recorded. On a loop the journal undoes exactly those changes, anywhere in the
- * anchor dimension, then clears (staying armed so the next loop tracks afresh).
+ * NBT, if any — is recorded, keyed by dimension. On a loop the journal undoes exactly those
+ * changes <em>in every dimension</em>, then clears (staying armed so the next loop tracks afresh).
  *
- * <p>Single-player: one global journal, mutated only on the server thread. World generation does
- * NOT route through {@code Level.setBlock} (it writes ProtoChunk via WorldGenRegion), so it is
- * structurally excluded from journaling.
+ * <p>Multi-dimension (v2): a journal per {@link ResourceKey} dimension, so changes you make in the
+ * Nether/End while a Matrix is set are reverted too — not just the anchor dimension. World
+ * generation does NOT route through {@code Level.setBlock} (it writes ProtoChunk via
+ * WorldGenRegion), so it is structurally excluded from journaling.
  */
 public final class BlockJournal {
 	/** Restore without neighbour cascades, drops, or block-entity side effects, but notify clients. */
@@ -40,7 +42,7 @@ public final class BlockJournal {
 			Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE
 					| Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
 
-	/** Hard cap on distinct journaled positions (first-change-wins keeps it ~1 per position). */
+	/** Hard cap on distinct journaled positions across all dimensions (first-change-wins). */
 	private static final int BLOCK_CAP = 200_000;
 
 	/** One journaled position: the state to revert to, and its block-entity NBT (or null). */
@@ -56,10 +58,18 @@ public final class BlockJournal {
 				.apply(instance, SavedBlock::new));
 	}
 
-	private static final Map<BlockPos, Entry> JOURNAL = new HashMap<>();
+	/** Persistence form of one dimension's journal. */
+	private record SavedDim(ResourceKey<Level> dim, List<SavedBlock> blocks) {
+		static final Codec<SavedDim> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+				Level.RESOURCE_KEY_CODEC.fieldOf("dim").forGetter(SavedDim::dim),
+				SavedBlock.CODEC.listOf().fieldOf("blocks").forGetter(SavedDim::blocks))
+				.apply(instance, SavedDim::new));
+	}
+
+	/** dimension -> (position -> original state). */
+	private static final Map<ResourceKey<Level>, Map<BlockPos, Entry>> JOURNALS = new HashMap<>();
 	private static volatile boolean active = false;
 	private static boolean restoring = false;
-	private static ResourceKey<Level> anchorDim = null;
 	private static boolean warnedCap = false;
 
 	private BlockJournal() {
@@ -73,29 +83,36 @@ public final class BlockJournal {
 		return restoring;
 	}
 
-	/** Begin journaling for a Matrix anchored in {@code dimension}. */
-	public static void arm(ResourceKey<Level> dimension) {
-		JOURNAL.clear();
-		anchorDim = dimension;
+	/** Begin journaling block changes in EVERY dimension until the loop or /matrix clear. */
+	public static void arm() {
+		JOURNALS.clear();
 		warnedCap = false;
 		active = true;
 	}
 
 	public static void disarm() {
 		active = false;
-		anchorDim = null;
-		JOURNAL.clear();
+		JOURNALS.clear();
+	}
+
+	private static int totalSize() {
+		int n = 0;
+		for (Map<BlockPos, Entry> m : JOURNALS.values()) {
+			n += m.size();
+		}
+		return n;
 	}
 
 	/**
 	 * Record the ORIGINAL state at {@code pos} the first time it is about to change. Called from
-	 * the mixin HEAD, so the level still holds the pre-change state.
+	 * the mixin HEAD, so the level still holds the pre-change state. Records in whatever dimension
+	 * the change happens.
 	 */
 	public static void recordOriginal(ServerLevel level, BlockPos pos) {
-		if (anchorDim != null && !level.dimension().equals(anchorDim)) {
-			return; // only the Matrix's own dimension is rewound (v1)
+		if (!active) {
+			return;
 		}
-		if (JOURNAL.size() >= BLOCK_CAP) {
+		if (totalSize() >= BLOCK_CAP) {
 			if (!warnedCap) {
 				warnedCap = true;
 				AuthorityDomain.LOGGER.warn(
@@ -104,8 +121,9 @@ public final class BlockJournal {
 			}
 			return;
 		}
+		Map<BlockPos, Entry> map = JOURNALS.computeIfAbsent(level.dimension(), k -> new HashMap<>());
 		BlockPos key = pos.immutable();
-		if (JOURNAL.containsKey(key)) {
+		if (map.containsKey(key)) {
 			return; // first-change-wins
 		}
 		BlockState original = level.getBlockState(key);
@@ -114,84 +132,96 @@ public final class BlockJournal {
 		if (be != null) {
 			beNbt = be.saveWithFullMetadata(level.registryAccess());
 		}
-		JOURNAL.put(key, new Entry(original, beNbt));
+		map.put(key, new Entry(original, beNbt));
 	}
 
-	/** Undo every recorded change: states first, then block-entity contents. Clears the log after. */
-	public static void restore(ServerLevel level) {
-		if (JOURNAL.isEmpty()) {
+	/** Undo every recorded change in every dimension, then clear the log (staying armed). */
+	public static void restoreAll(MinecraftServer server) {
+		if (JOURNALS.isEmpty()) {
 			return;
 		}
 		restoring = true;
 		try {
-			// Pass 1: block states (recreates the correct empty block entity of the right type).
-			for (Map.Entry<BlockPos, Entry> e : JOURNAL.entrySet()) {
-				BlockPos pos = e.getKey();
-				BlockState target = e.getValue().original();
-				if (!level.getBlockState(pos).equals(target)) {
-					level.setBlock(pos, target, RESTORE_FLAGS);
+			for (Map.Entry<ResourceKey<Level>, Map<BlockPos, Entry>> dimEntry : JOURNALS.entrySet()) {
+				ServerLevel level = server.getLevel(dimEntry.getKey());
+				if (level == null) {
+					continue; // dimension not loaded/unknown — skip
 				}
-			}
-			// Pass 2: refill block-entity contents.
-			HolderLookup.Provider provider = level.registryAccess();
-			try (ProblemReporter.ScopedCollector reporter =
-					new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
-				for (Map.Entry<BlockPos, Entry> e : JOURNAL.entrySet()) {
-					CompoundTag nbt = e.getValue().blockEntityNbt();
-					if (nbt == null) {
-						continue;
-					}
-					BlockPos pos = e.getKey();
-					if (!level.isLoaded(pos)) {
-						continue;
-					}
-					BlockEntity be = level.getBlockEntity(pos);
-					if (be == null) {
-						continue; // restored block is no longer a block entity; state already correct
-					}
-					be.loadWithComponents(TagValueInput.create(reporter, provider, nbt));
-					be.setChanged();
-				}
+				restoreLevel(level, dimEntry.getValue());
 			}
 		} finally {
 			restoring = false;
 		}
 		// Loop again from the same checkpoint: clear the log but stay armed.
-		JOURNAL.clear();
+		JOURNALS.clear();
+	}
+
+	/** Restore one dimension's journal: block states first, then block-entity contents. */
+	private static void restoreLevel(ServerLevel level, Map<BlockPos, Entry> map) {
+		for (Map.Entry<BlockPos, Entry> e : map.entrySet()) {
+			BlockPos pos = e.getKey();
+			BlockState target = e.getValue().original();
+			if (!level.getBlockState(pos).equals(target)) {
+				level.setBlock(pos, target, RESTORE_FLAGS);
+			}
+		}
+		HolderLookup.Provider provider = level.registryAccess();
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			for (Map.Entry<BlockPos, Entry> e : map.entrySet()) {
+				CompoundTag nbt = e.getValue().blockEntityNbt();
+				if (nbt == null) {
+					continue;
+				}
+				BlockPos pos = e.getKey();
+				if (!level.isLoaded(pos)) {
+					continue;
+				}
+				BlockEntity be = level.getBlockEntity(pos);
+				if (be == null) {
+					continue; // restored block is no longer a block entity; state already correct
+				}
+				be.loadWithComponents(TagValueInput.create(reporter, provider, nbt));
+				be.setChanged();
+			}
+		}
 	}
 
 	// ---- persistence ----------------------------------------------------------------------
 
-	/** Serialize the whole journal (entries + anchor dimension + armed flag) for SavedData. */
+	/** Serialize the whole multi-dimension journal (entries per dimension + armed flag). */
 	public static CompoundTag toTag(HolderLookup.Provider provider) {
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
 			out.putBoolean("active", active);
-			if (anchorDim != null) {
-				out.store("dim", Level.RESOURCE_KEY_CODEC, anchorDim);
+			List<SavedDim> dims = new ArrayList<>();
+			for (Map.Entry<ResourceKey<Level>, Map<BlockPos, Entry>> dimEntry : JOURNALS.entrySet()) {
+				List<SavedBlock> list = new ArrayList<>(dimEntry.getValue().size());
+				for (Map.Entry<BlockPos, Entry> e : dimEntry.getValue().entrySet()) {
+					list.add(new SavedBlock(e.getKey(), e.getValue().original(),
+							Optional.ofNullable(e.getValue().blockEntityNbt())));
+				}
+				dims.add(new SavedDim(dimEntry.getKey(), list));
 			}
-			List<SavedBlock> list = new ArrayList<>(JOURNAL.size());
-			for (Map.Entry<BlockPos, Entry> e : JOURNAL.entrySet()) {
-				list.add(new SavedBlock(e.getKey(), e.getValue().original(),
-						Optional.ofNullable(e.getValue().blockEntityNbt())));
-			}
-			out.store("blocks", SavedBlock.CODEC.listOf(), list);
+			out.store("dims", SavedDim.CODEC.listOf(), dims);
 			return out.buildResult();
 		}
 	}
 
-	/** Repopulate the journal from a saved tag (on world load). */
+	/** Repopulate the journal from a saved tag (on world load). Tolerant of an empty/old tag. */
 	public static void loadFrom(HolderLookup.Provider provider, CompoundTag tag) {
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			ValueInput in = TagValueInput.create(reporter, provider, tag);
-			JOURNAL.clear();
+			JOURNALS.clear();
 			warnedCap = false;
 			active = in.getBooleanOr("active", false);
-			anchorDim = in.read("dim", Level.RESOURCE_KEY_CODEC).orElse(null);
-			for (SavedBlock sb : in.read("blocks", SavedBlock.CODEC.listOf()).orElse(List.of())) {
-				JOURNAL.put(sb.pos().immutable(), new Entry(sb.state(), sb.be().orElse(null)));
+			for (SavedDim sd : in.read("dims", SavedDim.CODEC.listOf()).orElse(List.of())) {
+				Map<BlockPos, Entry> map = JOURNALS.computeIfAbsent(sd.dim(), k -> new HashMap<>());
+				for (SavedBlock sb : sd.blocks()) {
+					map.put(sb.pos().immutable(), new Entry(sb.state(), sb.be().orElse(null)));
+				}
 			}
 		}
 	}

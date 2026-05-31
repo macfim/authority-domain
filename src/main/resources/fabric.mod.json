@@ -12,6 +12,9 @@
 	"entrypoints": {
 		"main": [
 			"com.authority.domain.AuthorityDomain"
+		],
+		"client": [
+			"com.authority.domain.client.AuthorityDomainClient"
 		]
 	},
 	"mixins": [

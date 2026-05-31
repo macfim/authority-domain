@@ -1,6 +1,8 @@
 package com.authority.domain;
 
 import com.authority.domain.command.MatrixCommand;
+import com.authority.domain.config.DomainConfig;
+import com.authority.domain.journal.EntityReviveJournal;
 import com.authority.domain.persist.MatrixStore;
 import com.authority.domain.snapshot.SnapshotManager;
 
@@ -25,7 +27,10 @@ public class AuthorityDomain implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
-		LOGGER.info("[Authority: Domain] Initializing - the Witch's blessing stirs.");
+		LOGGER.info("[Authority: Domain] Initializing - the Domain stirs.");
+
+		DomainConfig.load();
+		SNAPSHOTS.initRadiusFromConfig();
 
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
 				MatrixCommand.register(dispatcher));
@@ -37,15 +42,24 @@ public class AuthorityDomain implements ModInitializer {
 		ServerLivingEntityEvents.ALLOW_DEATH.register((entity, damageSource, damageAmount) -> {
 			if (entity instanceof ServerPlayer player) {
 				if (SNAPSHOTS.shouldLoop(player)) {
+					// Remember what killed us, to whisper it back on the next life.
+					SNAPSHOTS.rememberDeath(player, damageSource);
 					player.setHealth(player.getMaxHealth());
 					SNAPSHOTS.markPendingLoop(player);
 					return false;
 				}
-				// A death that is NOT looped is final: it happened beyond the Domain's reach,
-				// so the Authority fails and the Matrix dies with the player.
+				// A death that is NOT looped is final: beyond the Domain's reach, or loops spent.
 				SNAPSHOTS.onRealDeath(player);
 			}
 			return true;
+		});
+
+		// While a Matrix is armed, journal every non-player creature that dies (any dimension) so a
+		// loop can revive the ones the cube snapshot misses — e.g. a mob you lured far away and killed.
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+			if (EntityReviveJournal.isActive() && !(entity instanceof ServerPlayer)) {
+				EntityReviveJournal.recordDeath(entity);
+			}
 		});
 
 		// End of tick — after every explosion/event has finished and been journaled: run any

@@ -1,0 +1,109 @@
+package com.authority.domain.journal;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import com.authority.domain.AuthorityDomain;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
+
+/**
+ * While a Matrix is armed, records non-player creatures that DIE anywhere, so a loop can bring them
+ * back — covering kills the cube {@link com.authority.domain.snapshot.EntitySnapshot} misses (e.g. a
+ * mob you lured far away, or one in another dimension).
+ *
+ * <p>The cube snapshot restores entities near the Matrix to their exact set-time state; this journal
+ * is the safety net for everything else: any creature that died during the loop and isn't otherwise
+ * restored is recreated at full health where it fell. In-memory only (not persisted across relog).
+ */
+public final class EntityReviveJournal {
+	private record Dead(ResourceKey<Level> dim, CompoundTag nbt) {
+	}
+
+	private static final Map<UUID, Dead> DEAD = new HashMap<>();
+	private static boolean active = false;
+
+	private EntityReviveJournal() {
+	}
+
+	public static void arm() {
+		DEAD.clear();
+		active = true;
+	}
+
+	public static void disarm() {
+		active = false;
+		DEAD.clear();
+	}
+
+	public static boolean isActive() {
+		return active;
+	}
+
+	/** Capture a dying creature's whole stack so it can be re-created on the next loop. */
+	public static void recordDeath(LivingEntity entity) {
+		if (!active || entity instanceof Player) {
+			return;
+		}
+		if (!(entity.level() instanceof ServerLevel serverLevel)) {
+			return;
+		}
+		Entity root = entity.getRootVehicle();
+		if (root instanceof Player) {
+			return; // riding a player — leave that stack alone
+		}
+		try (ProblemReporter.ScopedCollector reporter =
+				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+			TagValueOutput out = TagValueOutput.createWithContext(reporter, serverLevel.registryAccess());
+			if (root.save(out)) {
+				DEAD.put(root.getUUID(), new Dead(serverLevel.dimension(), out.buildResult()));
+			}
+		}
+	}
+
+	/** Re-create every recorded dead creature that isn't already back (the cube may have restored some). */
+	public static void reviveAll(MinecraftServer server) {
+		if (DEAD.isEmpty()) {
+			return;
+		}
+		for (Map.Entry<UUID, Dead> e : DEAD.entrySet()) {
+			ServerLevel level = server.getLevel(e.getValue().dim());
+			if (level == null) {
+				continue;
+			}
+			if (level.getEntityInAnyDimension(e.getKey()) != null) {
+				continue; // already alive again (e.g. restored by the cube snapshot)
+			}
+			try (ProblemReporter.ScopedCollector reporter =
+					new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
+				EntityType.create(
+						TagValueInput.create(reporter, level.registryAccess(), e.getValue().nbt()),
+						level, EntitySpawnReason.LOAD)
+						.ifPresent(created -> {
+							if (created instanceof LivingEntity living) {
+								living.setHealth(living.getMaxHealth());
+							}
+							if (!level.tryAddFreshEntityWithPassengers(created)) {
+								created.discard();
+							}
+						});
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.warn("[Authority: Domain] Failed to revive a journaled entity.", ex);
+			}
+		}
+		DEAD.clear();
+	}
+}

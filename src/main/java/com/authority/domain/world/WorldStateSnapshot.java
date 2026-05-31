@@ -54,10 +54,15 @@ public final class WorldStateSnapshot {
 				weather.getClearWeatherTime());
 	}
 
-	public void restore(ServerLevel level) {
-		// Day-time / clock — roll the world clock back and resync clients.
-		level.clockManager().setTotalTicks(overworldClock(level), clockTicks);
-		level.getServer().getPlayerList().broadcastAll(level.clockManager().createFullSyncPacket());
+	public void restore(ServerLevel level, boolean doTime, boolean doWeather) {
+		if (doTime) {
+			// Day-time / clock — roll the world clock back and resync clients.
+			level.clockManager().setTotalTicks(overworldClock(level), clockTicks);
+			level.getServer().getPlayerList().broadcastAll(level.clockManager().createFullSyncPacket());
+		}
+		if (!doWeather) {
+			return;
+		}
 
 		// Weather.
 		WeatherData weather = level.getWeatherData();

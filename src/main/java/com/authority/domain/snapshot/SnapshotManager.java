@@ -454,24 +454,23 @@ public final class SnapshotManager {
 		if (!cfg.rewindToll) {
 			return;
 		}
-		int firstSeconds = (int) Math.min(3.0 + (load - 1.0), 12.0);
-		double dreadAt = Math.max(1, cfg.tollDarknessAfterLoops);
-		int dreadSeconds = (int) Math.min((load - dreadAt) * 2.0 + 2.0, 14.0);
+		// Both tolls are gated behind a burden threshold — the early loops cost nothing, and only a long
+		// grind of returns (default ~30) brings on disorientation, with dread (default ~45) later still.
+		double nauseaAt = Math.max(1, cfg.tollNauseaAfterLoops);
+		double dreadAt = Math.max(nauseaAt, cfg.tollDarknessAfterLoops);
 
-		if (cfg.accessibleToll) {
-			// Non-visual equivalents: a leaden slowness from the first loop, a mounting weakness as the
-			// dread sets in. The mental weight is communicated through the body, not the camera.
-			player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, firstSeconds * 20, 0, false, false, true));
-			if (load >= dreadAt) {
-				player.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, dreadSeconds * 20, 0, false, false, true));
-			}
-			return;
+		// Disorientation once the burden mounts: brief, deepening with each further return (cap 12s).
+		if (load >= nauseaAt) {
+			int secs = (int) Math.min(3.0 + (load - nauseaAt), 12.0);
+			var disorient = cfg.accessibleToll ? MobEffects.SLOWNESS : MobEffects.NAUSEA;
+			player.addEffect(new MobEffectInstance(disorient, secs * 20, 0, false, false, true));
 		}
-		// Disorientation from the first loop on: brief, deepening with the burden (cap 12s).
-		player.addEffect(new MobEffectInstance(MobEffects.NAUSEA, firstSeconds * 20, 0, false, false, true));
-		// Dread only begins once the burden mounts, then starts as a flicker and grows (cap 14s).
+		// Dread sets in later still, starting as a flicker and lengthening as it climbs (cap 14s). With
+		// accessibleToll, a felt Weakness stands in for the screen-darkening Darkness.
 		if (load >= dreadAt) {
-			player.addEffect(new MobEffectInstance(MobEffects.DARKNESS, dreadSeconds * 20, 0, false, false, true));
+			int secs = (int) Math.min((load - dreadAt) * 2.0 + 2.0, 14.0);
+			var dread = cfg.accessibleToll ? MobEffects.WEAKNESS : MobEffects.DARKNESS;
+			player.addEffect(new MobEffectInstance(dread, secs * 20, 0, false, false, true));
 		}
 	}
 

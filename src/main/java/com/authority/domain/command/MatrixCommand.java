@@ -108,9 +108,11 @@ public final class MatrixCommand {
 				c.burdenRecoverPerMinute = 3.0;
 			}
 			case "lore" -> {
-				// The intended Re:Zero experience: burden accumulates, dread sets in, the world bites back.
+				// The intended Re:Zero experience: burden accumulates over a long grind of returns —
+				// disorientation only after ~30 loops, dread after ~45 — and the world bites back.
 				c.rewindToll = true;
-				c.tollDarknessAfterLoops = 5;
+				c.tollNauseaAfterLoops = 30;
+				c.tollDarknessAfterLoops = 45;
 				c.burdenRecoverPerMinute = 1.0;
 				c.xpTollLevels = 0;
 				c.denserSpawns = true;
@@ -119,9 +121,11 @@ public final class MatrixCommand {
 				c.boundaryWarnDistance = 8;
 			}
 			case "hardcore" -> {
-				// Every death costs, dread comes fast, the foes you anchor on punish carelessness.
+				// Every death costs and the toll comes sooner — disorientation by ~15 loops, dread by ~25 —
+				// the foes you anchor on punish carelessness, and burden barely eases.
 				c.rewindToll = true;
-				c.tollDarknessAfterLoops = 2;
+				c.tollNauseaAfterLoops = 15;
+				c.tollDarknessAfterLoops = 25;
 				c.burdenRecoverPerMinute = 0.2;
 				c.xpTollLevels = 2;
 				c.denserSpawns = true;
@@ -146,6 +150,7 @@ public final class MatrixCommand {
 		try {
 			switch (key.toLowerCase(Locale.ROOT)) {
 				case "toll" -> c.rewindToll = parseBool(value);
+				case "nauseaafter" -> c.tollNauseaAfterLoops = Integer.parseInt(value);
 				case "darknessafter" -> c.tollDarknessAfterLoops = Integer.parseInt(value);
 				case "burdenrecover" -> c.burdenRecoverPerMinute = Double.parseDouble(value);
 				case "xptoll" -> c.xpTollLevels = Integer.parseInt(value);
@@ -201,7 +206,8 @@ public final class MatrixCommand {
 	private static int printConfig(CommandSourceStack src) {
 		DomainConfig c = DomainConfig.get();
 		String msg = "§dAuthority: Domain §7— /matrix config <key> <value>  (or /matrix preset <easy|lore|hardcore>):\n"
-				+ "§7 toll=§f" + c.rewindToll + " §7darknessAfter=§f" + c.tollDarknessAfterLoops
+				+ "§7 toll=§f" + c.rewindToll + " §7nauseaAfter=§f" + c.tollNauseaAfterLoops
+				+ " §7darknessAfter=§f" + c.tollDarknessAfterLoops
 				+ " §7burdenRecover=§f" + c.burdenRecoverPerMinute + " §7xpToll=§f" + c.xpTollLevels
 				+ " §7accessibleToll=§f" + c.accessibleToll + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel

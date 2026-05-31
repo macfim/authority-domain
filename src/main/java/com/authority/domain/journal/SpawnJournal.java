@@ -1,13 +1,14 @@
 package com.authority.domain.journal;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import com.authority.domain.config.DomainConfig;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.item.ItemEntity;
 
 /**
  * Tags entities that come into being while a Matrix is armed, so a loop can remove exactly them —
@@ -83,13 +84,20 @@ public final class SpawnJournal {
 			return;
 		}
 		for (ServerLevel level : server.getAllLevels()) {
+			// Collect first, discard after: calling discard() while iterating getAllEntities() mutates
+			// the live entity list mid-iteration, which can surface null slots (NPE) or skip entries.
+			// The null guard is belt-and-suspenders for an entity caught mid add/remove this tick.
+			List<Entity> doomed = new ArrayList<>();
 			for (Entity entity : level.getAllEntities()) {
-				if (entity instanceof Player || entity.isRemoved()) {
+				if (entity == null || entity instanceof Player || entity.isRemoved()) {
 					continue;
 				}
 				if (entity.entityTags().contains(TAG)) {
-					entity.discard();
+					doomed.add(entity);
 				}
+			}
+			for (Entity entity : doomed) {
+				entity.discard();
 			}
 		}
 	}

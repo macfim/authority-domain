@@ -42,10 +42,12 @@ public final class DomainConfig {
 	public boolean rewindWeather = true;
 
 	// --- The price of the redo (an accumulating MENTAL burden) ---
-	/** Apply the rewind toll: disorientation from the first loop, dread that grows as the burden mounts. */
+	/** Apply the rewind toll: disorientation once the burden mounts, dread later still as it climbs. */
 	public boolean rewindToll = true;
-	/** Burden level at which the Darkness (dread) begins; it then starts brief and lengthens as it climbs. */
-	public int tollDarknessAfterLoops = 5;
+	/** Burden at which the FIRST toll (disorientation / Nausea) begins — a long grind, not loop one. */
+	public int tollNauseaAfterLoops = 30;
+	/** Burden at which the Darkness (dread) begins; it then starts brief and lengthens as it climbs. */
+	public int tollDarknessAfterLoops = 45;
 	/** How fast the mental burden eases in real time (burden units recovered per minute of play). */
 	public double burdenRecoverPerMinute = 1.0;
 	/** Experience levels burned per loop (0 = off). */

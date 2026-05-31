@@ -403,9 +403,10 @@ public final class SnapshotManager {
 		DomainRenderer.loopCue(player, load);
 		recordHistory(m, anchorLevel, load, cfg);
 
-		// A short actionbar line — the loop count in the corner of your eye, nothing more.
+		// A short actionbar line — the loop count and current burden in the corner of your eye.
 		if (cfg.showLoopCount) {
-			player.sendSystemMessage(Component.translatable("authority_domain.loops", m.loops), true);
+			player.sendSystemMessage(
+					Component.translatable("authority_domain.loops", m.loops, String.format("%.1f", load)), true);
 		}
 	}
 

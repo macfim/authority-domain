@@ -10,7 +10,7 @@
 	"authority_domain.show": "§dShowing edge",
 	"authority_domain.no_matrix": "§cNo Matrix",
 	"authority_domain.radius": "§dRadius §f%s",
-	"authority_domain.loops": "§5Loop §f%s",
+	"authority_domain.loops": "§5Loop §f%1$s §8· §7Burden §f%2$s",
 
 	"authority_domain.preset.applied": "§dPreset §f%s",
 	"authority_domain.preset.unknown": "§cUnknown preset '%s' — easy/lore/hardcore",

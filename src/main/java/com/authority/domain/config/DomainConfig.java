@@ -25,8 +25,13 @@ public final class DomainConfig {
 	// --- The Domain ---
 	/** Default leash half-extent for a new Matrix (8..256). Overridable per-set with /matrix radius. */
 	public int defaultRadius = 48;
-	/** If true, travelling to another dimension no longer collapses the Matrix (enables cross-dim rewind). */
-	public boolean allowDimensionTravel = true;
+	/**
+	 * Default OFF: changing dimension (Overworld→Nether→End) is a change of location, so the Matrix
+	 * collapses and you're told the moment you cross — no silent "armed but can't save you" state.
+	 * Turn ON only if you want the (advanced) cross-dimension rewind, where a death in another dimension
+	 * loops you back to the anchor instead of collapsing the Matrix.
+	 */
+	public boolean allowDimensionTravel = false;
 
 	// --- What a loop rewinds ---
 	public boolean rewindBlocks = true;

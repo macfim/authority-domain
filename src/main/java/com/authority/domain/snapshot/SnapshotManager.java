@@ -179,10 +179,23 @@ public final class SnapshotManager {
 		return matrices.containsKey(player.getUUID());
 	}
 
-	/** True when the player has a Matrix AND is inside its Domain (loops are unlimited). */
+	/**
+	 * True when the player has a Matrix AND the Domain can reach them (loops are unlimited). In the
+	 * anchor dimension that means inside the cube; in ANOTHER dimension it means {@code allowDimensionTravel}
+	 * is on — the config's promised cross-dimension rewind, so dying in the Nether/End returns you to the
+	 * overworld anchor instead of being a permanent death. (When dimension travel is off, the leash has
+	 * already collapsed the Matrix on crossing, so this only fires in the anchor dimension.)
+	 */
 	public boolean shouldLoop(ServerPlayer player) {
 		Matrix m = matrices.get(player.getUUID());
-		return m != null && isInsideDomain(player, m.player);
+		if (m == null) {
+			return false;
+		}
+		boolean sameDim = player.level().dimension().equals(m.player.dimension);
+		if (sameDim) {
+			return isInsideDomain(player, m.player);
+		}
+		return DomainConfig.get().allowDimensionTravel;
 	}
 
 	/** Whether the player is physically within the Domain cube of this snapshot, same dimension. */

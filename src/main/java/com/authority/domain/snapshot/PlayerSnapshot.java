@@ -164,9 +164,16 @@ public final class PlayerSnapshot {
 
 	/** Loop the player back to this Matrix, restoring their full state. */
 	public void restore(ServerPlayer player) {
-		ServerLevel level = player.level();
+		// Resolve the ANCHOR dimension, not the player's current one — a cross-dimension loop (died in
+		// the Nether/End with dimension travel on) must teleport back to the overworld anchor, not drop
+		// the player at the anchor's coordinates inside whatever dimension they died in.
+		net.minecraft.server.MinecraftServer server = player.level().getServer();
+		ServerLevel level = server != null ? server.getLevel(dimension) : player.level();
+		if (level == null) {
+			level = player.level();
+		}
 
-		// Position & facing.
+		// Position & facing (teleportTo with a target level handles a cross-dimension move).
 		player.teleportTo(level, x, y, z, Set.of(), yaw, pitch, false);
 
 		// Vitals.

@@ -718,6 +718,16 @@ public final class SnapshotManager {
 			}
 			matrices.put(id, m);
 		}
+
+		// The BlockJournal re-arms itself from its persisted 'active' flag, but the two in-memory journals
+		// (spawn-prune + revive) have NO persisted state, so a Matrix loaded back as armed would otherwise
+		// run with dupe-pruning and revival silently OFF after a relog — new mobs wouldn't be swept and
+		// kills wouldn't revive (the exact symptom of the just-fixed revive bug, returning post-relog).
+		// Re-arm them whenever a Matrix was loaded so the armed invariant holds across a restart.
+		if (!matrices.isEmpty()) {
+			SpawnJournal.arm();
+			EntityReviveJournal.arm();
+		}
 	}
 
 	/** Serialize the current Matrix state into the store; Minecraft persists it on save/quit. */

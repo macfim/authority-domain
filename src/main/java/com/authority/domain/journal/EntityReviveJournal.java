@@ -76,6 +76,14 @@ public final class EntityReviveJournal {
 		if (!active || entity instanceof Player) {
 			return;
 		}
+		// A creature that came into being AFTER the Matrix was set (tagged by the SpawnJournal) never
+		// existed at the checkpoint. The rewind is to before it spawned, so it must simply be GONE — not
+		// revived. Without this, a mob that spawned during the armed window (e.g. zombies at night) and was
+		// then killed would be resurrected on the loop and linger in the rewound (morning) world. When
+		// pruneSpawnedEntities is off nothing carries the tag, so this is a no-op and old behaviour stands.
+		if (entity.entityTags().contains(SpawnJournal.TAG)) {
+			return;
+		}
 		DomainConfig cfg = DomainConfig.get();
 		if (cfg.reviveOnlyPlayerKills && !playerCaused) {
 			return; // a passive/environmental kill (e.g. a mob farm) — don't resurrect it every loop

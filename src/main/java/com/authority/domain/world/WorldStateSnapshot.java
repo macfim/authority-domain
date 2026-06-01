@@ -1,16 +1,16 @@
 package com.authority.domain.world;
 
+import java.util.Optional;
+
 import com.authority.domain.AuthorityDomain;
 
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.clock.WorldClock;
-import net.minecraft.world.clock.WorldClocks;
 import net.minecraft.world.level.saveddata.WeatherData;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -39,21 +39,24 @@ public final class WorldStateSnapshot {
 		this.clearWeatherTime = clearWeatherTime;
 	}
 
-	private static Holder<WorldClock> overworldClock(ServerLevel level) {
-		return level.registryAccess()
-				.lookupOrThrow(Registries.WORLD_CLOCK)
-				.getOrThrow(WorldClocks.OVERWORLD);
+	/**
+	 * The day-time clock for the anchor DIMENSION, not always the Overworld: the End runs its own
+	 * THE_END clock, and the Nether has none (fixed time). Resolved from the dimension type so an
+	 * End-anchored Matrix rewinds the End's clock — and never silently rolls back the Overworld's.
+	 */
+	private static Optional<Holder<WorldClock>> clockFor(ServerLevel level) {
+		return level.dimensionType().defaultClock();
 	}
 
 	/** The world's current day number (total clock ticks / 24000), for the loop-memory log. */
 	public static long currentDay(ServerLevel level) {
-		return level.clockManager().getTotalTicks(overworldClock(level)) / 24000L;
+		return clockFor(level).map(c -> level.clockManager().getTotalTicks(c)).orElse(0L) / 24000L;
 	}
 
 	public static WorldStateSnapshot capture(ServerLevel level) {
 		WeatherData weather = level.getWeatherData();
 		return new WorldStateSnapshot(
-				level.clockManager().getTotalTicks(overworldClock(level)),
+				clockFor(level).map(c -> level.clockManager().getTotalTicks(c)).orElse(0L),
 				weather.isRaining(), weather.getRainTime(),
 				weather.isThundering(), weather.getThunderTime(),
 				weather.getClearWeatherTime());
@@ -61,9 +64,12 @@ public final class WorldStateSnapshot {
 
 	public void restore(ServerLevel level, boolean doTime, boolean doWeather) {
 		if (doTime) {
-			// Day-time / clock — roll the world clock back and resync clients.
-			level.clockManager().setTotalTicks(overworldClock(level), clockTicks);
-			level.getServer().getPlayerList().broadcastAll(level.clockManager().createFullSyncPacket());
+			// Day-time / clock — roll the anchor dimension's clock back and resync clients (no-op in the
+			// Nether, which has no clock).
+			clockFor(level).ifPresent(clock -> {
+				level.clockManager().setTotalTicks(clock, clockTicks);
+				level.getServer().getPlayerList().broadcastAll(level.clockManager().createFullSyncPacket());
+			});
 		}
 		if (!doWeather) {
 			return;

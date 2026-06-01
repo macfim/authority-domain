@@ -189,11 +189,13 @@ public final class MatrixCommand {
 				case "loophistorymax" -> c.loopHistoryMax = Math.max(1, Math.min(200, Integer.parseInt(value)));
 				case "reviveplayerkills" -> c.reviveOnlyPlayerKills = parseBool(value);
 				case "revivecap" -> c.reviveJournalCap = Math.max(1, Math.min(4096, Integer.parseInt(value)));
+				case "entitymargin" -> c.entityMargin = Math.max(0, Math.min(64, Integer.parseInt(value)));
 				case "pacifyhunters" -> c.pacifyHuntersOnLoop = parseBool(value);
 				case "pacifymargin" -> c.pacifyHuntersMargin = Math.max(0, Math.min(128, Integer.parseInt(value)));
 				case "resetcooldowns" -> c.resetItemCooldowns = parseBool(value);
 				case "rewindgamemode" -> c.rewindGameMode = parseBool(value);
 				case "rewindmount" -> c.rewindMount = parseBool(value);
+				case "rewindspawnpoint" -> c.rewindSpawnPoint = parseBool(value);
 				case "rewindraids" -> c.rewindRaids = parseBool(value);
 				case "prunespawned" -> c.pruneSpawnedEntities = parseBool(value);
 				case "denserspawns" -> c.denserSpawns = parseBool(value);
@@ -239,9 +241,11 @@ public final class MatrixCommand {
 				+ " §7loopHistory=§f" + c.loopHistory + " §7loopHistoryMax=§f" + c.loopHistoryMax
 				+ " §7radius=§f" + c.defaultRadius + "\n"
 				+ "§7 revivePlayerKills=§f" + c.reviveOnlyPlayerKills + " §7reviveCap=§f" + c.reviveJournalCap
+				+ " §7entityMargin=§f" + c.entityMargin
 				+ " §7pacifyHunters=§f" + c.pacifyHuntersOnLoop + " §7pacifyMargin=§f" + c.pacifyHuntersMargin + "\n"
 				+ "§7 resetCooldowns=§f" + c.resetItemCooldowns + " §7rewindGameMode=§f" + c.rewindGameMode
 				+ " §7rewindMount=§f" + c.rewindMount + " §7rewindRaids=§f" + c.rewindRaids
+				+ " §7rewindSpawnPoint=§f" + c.rewindSpawnPoint
 				+ " §7pruneSpawned=§f" + c.pruneSpawnedEntities + "\n"
 				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
 				+ " §7allowCreepers=§f" + c.denserSpawnsCreepers

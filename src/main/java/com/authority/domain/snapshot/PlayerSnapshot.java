@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
 import com.authority.domain.config.DomainConfig;
+import com.authority.domain.mixin.FoodDataAccessor;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -17,6 +18,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.stats.Stats;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
@@ -83,6 +85,14 @@ public final class PlayerSnapshot {
 	private boolean abMayBuild;
 	/** UUID of the vehicle ridden at set-time (null if none), to re-mount after the loop. */
 	private UUID vehicleUuid;
+	/** Absorption hearts (golden apple etc.) at set-time — re-applied after the transient reset zeroes them. */
+	private float absorption;
+	/** Respawn point (bed / charged anchor) at set-time; null = none. Rewinds a spawn set after the anchor. */
+	private ServerPlayer.RespawnConfig respawnConfig;
+	/** Time-since-rest (phantom-insomnia) counter at set-time, so a night you slept through is undone. */
+	private int timeSinceRest;
+	/** Hidden food-exhaustion accumulator at set-time, so restored saturation doesn't drain early on a loop. */
+	private float exhaustion;
 
 	private PlayerSnapshot(ResourceKey<Level> dimension, double x, double y, double z, float yaw,
 			float pitch, int radius, float health, int xpLevel, int xpTotal, float xpProgress,
@@ -159,6 +169,10 @@ public final class PlayerSnapshot {
 		snap.abMayBuild = ab.mayBuild;
 		Entity vehicle = player.getVehicle();
 		snap.vehicleUuid = vehicle != null ? vehicle.getUUID() : null;
+		snap.absorption = player.getAbsorptionAmount();
+		snap.respawnConfig = player.getRespawnConfig();
+		snap.timeSinceRest = player.getStats().getValue(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
+		snap.exhaustion = ((FoodDataAccessor) (Object) food).authoritydomain$getExhaustion();
 		return snap;
 	}
 
@@ -176,11 +190,13 @@ public final class PlayerSnapshot {
 		// Position & facing (teleportTo with a target level handles a cross-dimension move).
 		player.teleportTo(level, x, y, z, Set.of(), yaw, pitch, false);
 
-		// Vitals.
-		player.setHealth(health);
+		// Vitals — food now; HEALTH is restored AFTER the status effects below, so any set-time Health
+		// Boost has already raised max health and setHealth won't clip the boosted hearts.
 		FoodData food = player.getFoodData();
 		food.setFoodLevel(foodLevel);
 		food.setSaturation(saturation);
+		// Reset the hidden exhaustion accumulator too, so the restored saturation doesn't drain early.
+		((FoodDataAccessor) (Object) food).authoritydomain$setExhaustion(exhaustion);
 
 		// Experience (public fields; resetSentInfo() below forces a client resync).
 		player.experienceLevel = xpLevel;
@@ -212,6 +228,9 @@ public final class PlayerSnapshot {
 		for (MobEffectInstance effect : effects) {
 			player.addEffect(new MobEffectInstance(effect));
 		}
+		// Health LAST among vitals: any Health Boost among the effects above has now raised max health,
+		// so restoring to the set-time value no longer clips the boosted hearts the player had at set-time.
+		player.setHealth(health);
 
 		// Game mode + abilities: undo a mid-loop /gamemode or granted flight.
 		if (DomainConfig.get().rewindGameMode) {
@@ -233,6 +252,24 @@ public final class PlayerSnapshot {
 		// set (resetTransientState zeroed it). So if you set the Matrix 150 blocks into a 200-block
 		// drop, looping back still lands for the FULL 200 blocks — not just the 50 below the Matrix.
 		player.fallDistance = fallDistance;
+
+		// Absorption hearts you had when the Matrix was set: resetTransientState zeroed them (to strip
+		// absorption GAINED mid-loop), so re-apply the genuine set-time value here, like fall distance.
+		player.setAbsorptionAmount(absorption);
+
+		// Respawn point: undo a bed/anchor set AFTER the Matrix was anchored (a null config = no spawn at
+		// anchor time, so clear it too). Gated; best-effort so it can never disrupt the loop.
+		if (DomainConfig.get().rewindSpawnPoint) {
+			try {
+				player.setRespawnPosition(respawnConfig, false);
+			} catch (Exception ignored) {
+				// respawn-point restore is a nicety; a failure must not strand the rest of the loop
+			}
+		}
+
+		// Time-since-rest (phantom insomnia): rewind it too, so a night you SLEPT through during the armed
+		// window comes back as the unrested night it was at the anchor — the phantoms are due again.
+		player.getStats().setValue(player, Stats.CUSTOM.get(Stats.TIME_SINCE_REST), timeSinceRest);
 
 		// Re-mount the vehicle you anchored on. resetTransientState above dismounted you, and the
 		// EntitySnapshot layer (which ran before the player restore) re-created the vehicle with its
@@ -356,6 +393,12 @@ public final class PlayerSnapshot {
 			if (vehicleUuid != null) {
 				out.putString("vehicle", vehicleUuid.toString());
 			}
+			out.putFloat("absorption", absorption);
+			out.putFloat("exhaustion", exhaustion);
+			out.putInt("timeSinceRest", timeSinceRest);
+			if (respawnConfig != null) {
+				out.store("respawn", ServerPlayer.RespawnConfig.CODEC, respawnConfig);
+			}
 			out.store("inventory", ItemStack.OPTIONAL_CODEC.listOf(), inventory);
 			List<ItemStack> armorList = new ArrayList<>();
 			for (EquipmentSlot slot : ARMOR_SLOTS) {
@@ -417,6 +460,10 @@ public final class PlayerSnapshot {
 					// a malformed vehicle UUID just means no re-mount; not worth failing the load
 				}
 			}
+			snap.absorption = in.getFloatOr("absorption", 0.0F);
+			snap.exhaustion = in.getFloatOr("exhaustion", 0.0F);
+			snap.timeSinceRest = in.getIntOr("timeSinceRest", 0);
+			snap.respawnConfig = in.read("respawn", ServerPlayer.RespawnConfig.CODEC).orElse(null);
 			return snap;
 		}
 	}

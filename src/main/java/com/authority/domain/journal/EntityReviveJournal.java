@@ -1,6 +1,7 @@
 package com.authority.domain.journal;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -35,7 +36,7 @@ import net.minecraft.world.level.storage.TagValueOutput;
  * resurrected every loop. A cap ({@code reviveJournalCap}) bounds memory and mass-revive.
  */
 public final class EntityReviveJournal {
-	private record Dead(ResourceKey<Level> dim, CompoundTag nbt) {
+	private record Dead(ResourceKey<Level> dim, CompoundTag nbt, List<UUID> stackUuids) {
 	}
 
 	private static final Map<UUID, Dead> DEAD = new HashMap<>();
@@ -85,8 +86,13 @@ public final class EntityReviveJournal {
 			return;
 		}
 		DomainConfig cfg = DomainConfig.get();
-		if (cfg.reviveOnlyPlayerKills && !playerCaused) {
-			return; // a passive/environmental kill (e.g. a mob farm) — don't resurrect it every loop
+		// A creature that PRE-DATES the Matrix (KNOWN_TAG) existed at the checkpoint, so it must come back
+		// HOWEVER it died — even if a pet/golem or the environment killed it, not you directly. Only a
+		// creature that is NEITHER player-caused NOR pre-existing honours reviveOnlyPlayerKills (so a stray
+		// passive death that slipped the spawn tag isn't resurrected every loop).
+		boolean known = entity.entityTags().contains(SpawnJournal.KNOWN_TAG);
+		if (cfg.reviveOnlyPlayerKills && !playerCaused && !known) {
+			return;
 		}
 		if (DEAD.size() >= Math.max(1, cfg.reviveJournalCap)) {
 			if (!warnedCap) {
@@ -108,7 +114,8 @@ public final class EntityReviveJournal {
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, serverLevel.registryAccess());
 			if (root.save(out)) {
-				DEAD.put(root.getUUID(), new Dead(serverLevel.dimension(), out.buildResult()));
+				List<UUID> stackUuids = root.getSelfAndPassengers().map(Entity::getUUID).toList();
+				DEAD.put(root.getUUID(), new Dead(serverLevel.dimension(), out.buildResult(), stackUuids));
 			}
 		}
 	}
@@ -119,21 +126,33 @@ public final class EntityReviveJournal {
 			return;
 		}
 		for (Map.Entry<UUID, Dead> e : DEAD.entrySet()) {
-			ServerLevel level = server.getLevel(e.getValue().dim());
+			Dead dead = e.getValue();
+			ServerLevel level = server.getLevel(dead.dim());
 			if (level == null) {
 				continue;
 			}
 			if (level.getEntityInAnyDimension(e.getKey()) != null) {
-				continue; // already alive again (e.g. restored by the cube snapshot)
+				continue; // root already alive again (e.g. restored by the cube snapshot)
+			}
+			// Clear any lingering member of this stack (a surviving passenger whose root died) so the
+			// duplicate-UUID guard in tryAddFreshEntityWithPassengers doesn't silently drop the whole stack.
+			for (UUID member : dead.stackUuids()) {
+				Entity existing = level.getEntityInAnyDimension(member);
+				if (existing != null && !(existing instanceof Player) && !existing.isRemoved()) {
+					existing.discard();
+				}
 			}
 			try (ProblemReporter.ScopedCollector reporter =
 					new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 				EntityType.create(
-						TagValueInput.create(reporter, level.registryAccess(), e.getValue().nbt()),
+						TagValueInput.create(reporter, level.registryAccess(), dead.nbt()),
 						level, EntitySpawnReason.LOAD)
 						.ifPresent(created -> {
-							if (created instanceof LivingEntity living) {
-								living.setHealth(living.getMaxHealth());
+							// Heal the WHOLE stack (root and any riders) to full set-time health, not just the root.
+							for (Entity member : created.getSelfAndPassengers().toList()) {
+								if (member instanceof LivingEntity living) {
+									living.setHealth(living.getMaxHealth());
+								}
 							}
 							if (!level.tryAddFreshEntityWithPassengers(created)) {
 								created.discard();

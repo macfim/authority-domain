@@ -76,6 +76,13 @@ public final class BlockJournal {
 	private static volatile boolean active = false;
 	private static boolean restoring = false;
 	private static boolean warnedCap = false;
+	/**
+	 * Sticky flag: a loop ran while the cap was hit, so that rewind reverted only the first {@link #BLOCK_CAP}
+	 * positions and the world is now permanently desynced from the checkpoint. Stays set (keeping the in-game
+	 * "memory full — re-set Matrix" warning visible) until a fresh {@code /matrix set}, since {@code warnedCap}
+	 * itself is cleared by the restore.
+	 */
+	private static boolean lastRewindPartial = false;
 
 	/**
 	 * Cached serialized form + a dirty flag. The periodic ~30s flush re-serializes the whole store; on
@@ -96,15 +103,19 @@ public final class BlockJournal {
 		return restoring;
 	}
 
-	/** True once the journal has hit its cap and is dropping further changes (surfaced to the player). */
+	/**
+	 * True while the journal is dropping changes at its cap, OR a past loop rewound only partially because
+	 * of the cap — either way the player should re-anchor, so the warning stays up until a fresh /matrix set.
+	 */
 	public static boolean isCapReached() {
-		return warnedCap;
+		return warnedCap || lastRewindPartial;
 	}
 
 	/** Begin journaling block changes in EVERY dimension until the loop or /matrix clear. */
 	public static void arm() {
 		JOURNALS.clear();
 		warnedCap = false;
+		lastRewindPartial = false; // a fresh anchor clears any "last rewind was incomplete" warning
 		active = true;
 		dirty = true;
 	}
@@ -192,6 +203,9 @@ public final class BlockJournal {
 			restoring = false;
 		}
 		// Loop again from the same checkpoint: clear the log but stay armed for the next death.
+		if (warnedCap) {
+			lastRewindPartial = true; // this rewind only reverted up to the cap — keep warning the player
+		}
 		JOURNALS.clear();
 		warnedCap = false;
 		dirty = true;

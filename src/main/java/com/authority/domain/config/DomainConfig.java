@@ -88,6 +88,12 @@ public final class DomainConfig {
 	public boolean reviveOnlyPlayerKills = true;
 	/** Cap on creatures the revive journal tracks per loop (memory + mass-revive guard). */
 	public int reviveJournalCap = 256;
+	/**
+	 * Capture (and rewind) entities this many blocks BEYOND the Domain cube, so a pet / animal / villager
+	 * sitting just outside the edge — tamed, named, bred or traded after the anchor — is still restored to
+	 * its set-time state. 0 = cube only.
+	 */
+	public int entityMargin = 16;
 
 	/**
 	 * On a loop, clear the target/anger/navigation (and restore full health) of any mob still hunting
@@ -105,6 +111,8 @@ public final class DomainConfig {
 	public boolean rewindGameMode = true;
 	/** Re-mount the vehicle (horse/boat/minecart) you anchored on, after the loop. */
 	public boolean rewindMount = true;
+	/** Rewind the respawn point (bed / charged anchor) to its set-time value, undoing a post-anchor sleep. */
+	public boolean rewindSpawnPoint = true;
 	/** Stop any raid that started during the loop when rewinding. */
 	public boolean rewindRaids = true;
 	/**

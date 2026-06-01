@@ -73,6 +73,16 @@ public final class EntitySnapshot {
 		this.allSavedUuids = allSavedUuids;
 	}
 
+	/**
+	 * Every UUID captured at set-time (root + passengers, across the cube + margin). SpawnJournal uses
+	 * this to know which entities PRE-DATE the Matrix and must never be tagged/swept — especially after a
+	 * relog, when the in-memory "known" set is otherwise empty and a chunk-reloaded set-time pet/villager
+	 * would wrongly be treated as spawned-since.
+	 */
+	public Set<UUID> savedUuids() {
+		return allSavedUuids;
+	}
+
 	/** Capture every non-player entity whose bounding box intersects {@code cube}. */
 	public static EntitySnapshot capture(ServerLevel level, AABB cube) {
 		HolderLookup.Provider provider = level.registryAccess();

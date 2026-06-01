@@ -76,10 +76,18 @@ public final class SnapshotManager {
 
 		Matrix m = new Matrix(PlayerSnapshot.capture(player, radius));
 		if (cfg.rewindEntities) {
-			m.entities = EntitySnapshot.capture(level, domainCube(player.blockPosition(), radius));
+			// Capture a MARGIN beyond the cube too, so a pet/villager/animal that sits just outside the
+			// Domain (tamed, named, bred, traded after the anchor) is still rewound — the leash keeps the
+			// PLAYER inside, but mobs roam freely across the edge.
+			m.entities = EntitySnapshot.capture(level,
+					domainCube(player.blockPosition(), radius).inflate(Math.max(0, cfg.entityMargin)));
 		}
 		if (cfg.rewindContainers) {
-			m.containers = ContainerSnapshot.capture(level, player.blockPosition(), radius);
+			// Same margin as entities, so a container straddling the cube edge (a base-edge hopper line /
+			// sorter) is rewound symmetrically with the in-cube source — otherwise a transfer OUT to it
+			// dupes (source refills, destination keeps the moved items).
+			m.containers = ContainerSnapshot.capture(level, player.blockPosition(),
+					radius + Math.max(0, cfg.entityMargin));
 		}
 		if (cfg.rewindTime || cfg.rewindWeather) {
 			m.world = WorldStateSnapshot.capture(level);
@@ -103,6 +111,9 @@ public final class SnapshotManager {
 		BlockJournal.arm();
 		EntityReviveJournal.arm();
 		SpawnJournal.arm();
+		// Durably mark every entity that already exists as PRE-DATING this Matrix, so a chunk reload of a
+		// pre-existing creature (even after a full relog) is never mistaken for a fresh spawn and swept.
+		SpawnJournal.markKnownLoaded(server);
 		flush(level.registryAccess());
 	}
 
@@ -121,6 +132,9 @@ public final class SnapshotManager {
 		BlockJournal.disarm();
 		EntityReviveJournal.disarm();
 		SpawnJournal.disarm();
+		// Strip the spawn tag from currently-loaded entities so a later, unrelated Matrix can't sweep them
+		// as "spawned since" — the tag persists in entity NBT and would otherwise leak across Matrices.
+		SpawnJournal.untagAllLoaded(player.level().getServer());
 		flush(player.level().registryAccess());
 	}
 
@@ -372,13 +386,24 @@ public final class SnapshotManager {
 		if (cfg.rewindEntities) {
 			try {
 				if (m.entities != null) {
-					m.entities.restore(anchorLevel, domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius));
-				}
-				if (server != null) {
-					EntityReviveJournal.reviveAll(server);
+					// Restore over the SAME inflated region the capture used, so the intruder-scan covers the
+					// margin ring too (symmetric capture/restore — no foreign mob left standing in the ring).
+					m.entities.restore(anchorLevel,
+							domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius)
+									.inflate(Math.max(0, cfg.entityMargin)));
 				}
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity restore failed; continuing the loop.", ex);
+			}
+		}
+		// Revive journaled kills regardless of rewindEntities — like the spawn sweep above, it's the safety
+		// net for kills the cube snapshot MISSES (lured far away / another dimension), independent of cube
+		// position rewind. Runs AFTER the cube restore so its dedup against restored mobs still holds.
+		if (server != null) {
+			try {
+				EntityReviveJournal.reviveAll(server);
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity revive failed; continuing the loop.", ex);
 			}
 		}
 		// The set-time entities are back in place; stop guarding so future spawns are tagged again.
@@ -727,6 +752,8 @@ public final class SnapshotManager {
 		if (!matrices.isEmpty()) {
 			SpawnJournal.arm();
 			EntityReviveJournal.arm();
+			// No KNOWN re-seed needed on relog: the durable authority_domain_known tag lives in entity NBT,
+			// so a set-time entity is recognized as pre-existing the moment its chunk reloads after a restart.
 		}
 	}
 

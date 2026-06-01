@@ -16,6 +16,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 
 import org.slf4j.Logger;
@@ -63,7 +65,11 @@ public class AuthorityDomain implements ModInitializer {
 		// environmental deaths like a mob farm running beside an armed Matrix.
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
 			if (EntityReviveJournal.isActive() && !(entity instanceof ServerPlayer)) {
-				boolean playerCaused = damageSource.getEntity() instanceof Player;
+				// "Player-caused" also covers a kill by the player's OWNED creature (a tamed wolf, etc.):
+				// the causing entity is the pet, not the player, but you engineered the kill all the same.
+				Entity causer = damageSource.getEntity();
+				boolean playerCaused = causer instanceof Player
+						|| (causer instanceof OwnableEntity owned && owned.getOwner() instanceof Player);
 				EntityReviveJournal.recordDeath(entity, playerCaused);
 			}
 		});

@@ -3,6 +3,7 @@
 	"package": "com.authority.domain.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"mixins": [
+		"FoodDataAccessor",
 		"LevelSetBlockMixin"
 	],
 	"injectors": {

@@ -19,6 +19,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -291,8 +293,32 @@ public final class SnapshotManager {
 		String reason = otherDimension
 				? "authority_domain.death.other_dimension"
 				: "authority_domain.death.strayed";
+		// The death the Authority could NOT catch — in Hardcore, the end of the run. Recap the returns
+		// it bought (using the Matrix's own tally, BEFORE clear() drops it) as a final spoken-word beat.
+		if (DomainConfig.get().finalReturnText) {
+			finalReturn(player, m);
+		}
 		clear(player);
 		player.sendSystemMessage(Component.translatable(reason), true);
+	}
+
+	/**
+	 * A stark titled farewell on a death the Domain couldn't reach, recapping how many times it
+	 * returned you. The title shows in the moments around the death; the chat line is the durable
+	 * record (readable from the spectator chat log even after the death screen closes).
+	 */
+	private void finalReturn(ServerPlayer player, Matrix m) {
+		double load = burden.getOrDefault(player.getUUID(), 0.0);
+		Component recap = Component.translatable(
+				"authority_domain.death.final.recap", m.loops, String.format("%.1f", load));
+		try {
+			player.connection.send(new ClientboundSetTitleTextPacket(
+					Component.translatable("authority_domain.death.final.title")));
+			player.connection.send(new ClientboundSetSubtitleTextPacket(recap));
+		} catch (Exception ignored) {
+			// A title is a nicety; never let a packet hiccup interfere with the death itself.
+		}
+		player.sendSystemMessage(recap);
 	}
 
 	/**
@@ -421,6 +447,12 @@ public final class SnapshotManager {
 			player.sendSystemMessage(
 					Component.translatable("authority_domain.loops", m.loops, String.format("%.1f", load)), true);
 		}
+
+		// Persist the moment the loop lands, so a crash right after the rewind can't silently roll back
+		// the loop count + burden you just paid (the periodic flush is only every ~30s).
+		if (cfg.flushOnLoop) {
+			flush(level.registryAccess());
+		}
 	}
 
 	/** Append this loop to the player's remembered "memory" of how they keep dying, trimmed to the cap. */
@@ -445,7 +477,9 @@ public final class SnapshotManager {
 	/**
 	 * The price of the redo is the weight of the MENTAL burden — faithful to how Aldebaran describes
 	 * his Domain (a mental weight, NOT Subaru's Witch-miasma; and no cap on loops). It scales off the
-	 * ACCUMULATED burden, not the raw loop count. With {@code accessibleToll} on, the visual
+	 * ACCUMULATED burden, not the raw loop count: each toll lengthens with the burden, and (when
+	 * {@code tollIntensifyEvery} > 0) also DEEPENS in strength the further past its threshold you lean —
+	 * a clamped, escalating fog rather than a fixed flicker. With {@code accessibleToll} on, the visual
 	 * Nausea/Darkness is swapped for a felt frailty (Slowness/Weakness) so the weight is still exacted
 	 * without screen-darkening or camera warp.
 	 */
@@ -459,19 +493,36 @@ public final class SnapshotManager {
 		double nauseaAt = Math.max(1, cfg.tollNauseaAfterLoops);
 		double dreadAt = Math.max(nauseaAt, cfg.tollDarknessAfterLoops);
 
-		// Disorientation once the burden mounts: brief, deepening with each further return (cap 12s).
+		// Disorientation once the burden mounts: brief, deepening with each further return (cap 12s),
+		// and growing in strength as the burden climbs past the threshold (clamped).
 		if (load >= nauseaAt) {
 			int secs = (int) Math.min(3.0 + (load - nauseaAt), 12.0);
+			int amp = tollAmplifier(load - nauseaAt, cfg);
 			var disorient = cfg.accessibleToll ? MobEffects.SLOWNESS : MobEffects.NAUSEA;
-			player.addEffect(new MobEffectInstance(disorient, secs * 20, 0, false, false, true));
+			player.addEffect(new MobEffectInstance(disorient, secs * 20, amp, false, false, true));
 		}
-		// Dread sets in later still, starting as a flicker and lengthening as it climbs (cap 14s). With
-		// accessibleToll, a felt Weakness stands in for the screen-darkening Darkness.
+		// Dread sets in later still, starting as a flicker and lengthening as it climbs (cap 14s),
+		// likewise deepening in strength with the burden. With accessibleToll, a felt Weakness stands
+		// in for the screen-darkening Darkness.
 		if (load >= dreadAt) {
 			int secs = (int) Math.min((load - dreadAt) * 2.0 + 2.0, 14.0);
+			int amp = tollAmplifier(load - dreadAt, cfg);
 			var dread = cfg.accessibleToll ? MobEffects.WEAKNESS : MobEffects.DARKNESS;
-			player.addEffect(new MobEffectInstance(dread, secs * 20, 0, false, false, true));
+			player.addEffect(new MobEffectInstance(dread, secs * 20, amp, false, false, true));
 		}
+	}
+
+	/**
+	 * The effect amplifier from how far the burden is PAST a toll's threshold: one tier per
+	 * {@code tollIntensifyEvery} units, clamped to {@code tollMaxAmplifier} so the toll can never become
+	 * unsurvivable. Returns 0 when intensifying is off — the original fixed-strength behaviour.
+	 */
+	private static int tollAmplifier(double over, DomainConfig cfg) {
+		if (cfg.tollIntensifyEvery <= 0 || over <= 0.0) {
+			return 0;
+		}
+		int amp = (int) (over / cfg.tollIntensifyEvery);
+		return Math.max(0, Math.min(Math.max(0, cfg.tollMaxAmplifier), amp));
 	}
 
 	// ---- status / history -----------------------------------------------------------------
@@ -499,6 +550,52 @@ public final class SnapshotManager {
 			sb.append(String.format("\n§7#%d d%d b%.1f §8%s", r.loopNumber(), r.day(), r.burden(), r.cause()));
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * A fuller self-audit than {@link #status}: whether the Domain can actually save you RIGHT NOW, how
+	 * much margin you have to the edge, and whether the lifeline is intact — the journal-full / dropped-layer
+	 * states that quietly degrade protection but never show on screen. Lets a careful player confirm the
+	 * net before betting a hardcore world on it.
+	 */
+	public String diagnose(ServerPlayer player) {
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
+			return "§dDomain diagnose§7: §cUNPROTECTED §7— no Matrix set. A death now is permanent.";
+		}
+		PlayerSnapshot snap = m.player;
+		boolean sameDim = player.level().dimension().equals(snap.dimension);
+		boolean protectedNow = shouldLoop(player);
+		double load = burden.getOrDefault(player.getUUID(), 0.0);
+
+		StringBuilder sb = new StringBuilder("§dDomain diagnose§7:");
+		sb.append(protectedNow
+				? "\n §aPROTECTED §7— a death here loops you back."
+				: "\n §cUNPROTECTED §7— a death here is permanent.");
+		if (sameDim) {
+			double worst = Math.max(Math.abs(player.getX() - snap.x),
+					Math.max(Math.abs(player.getY() - snap.y), Math.abs(player.getZ() - snap.z)));
+			int toEdge = (int) Math.floor(snap.radius - worst);
+			sb.append(String.format("\n §7edge in §f%d§7 blocks  (radius §f%d§7)", Math.max(0, toEdge), snap.radius));
+		} else {
+			sb.append("\n §7anchor is in another world: §f").append(snap.dimension.identifier());
+		}
+		sb.append(String.format("\n §7loops §f%d §7· burden §f%.1f", m.loops, load));
+		sb.append("\n §7layers: ")
+				.append(layerTag("entities", m.entities != null)).append(' ')
+				.append(layerTag("containers", m.containers != null)).append(' ')
+				.append(layerTag("world", m.world != null)).append(' ')
+				.append(layerTag("advancements", m.advancements != null));
+		sb.append(String.format("\n §7blocks journaled §f%d§7/§f%d%s",
+				BlockJournal.journaledCount(), BlockJournal.cap(),
+				BlockJournal.isCapReached() ? "  §4FULL — re-set Matrix" : ""));
+		sb.append(String.format("\n §7creatures to revive §f%d", EntityReviveJournal.size()));
+		return sb.toString();
+	}
+
+	/** Green when a snapshot layer is present and will rewind, grey when it was off / dropped. */
+	private static String layerTag(String name, boolean present) {
+		return (present ? "§a" : "§8") + name;
 	}
 
 	/**

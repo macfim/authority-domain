@@ -61,6 +61,11 @@ public final class EntityReviveJournal {
 		return active;
 	}
 
+	/** How many killed creatures are currently queued to revive on the next loop (for /matrix diagnose). */
+	public static int size() {
+		return DEAD.size();
+	}
+
 	/**
 	 * Capture a dying creature's whole stack so it can be re-created on the next loop.
 	 *

@@ -58,6 +58,16 @@ public final class DomainConfig {
 	 * exacted — it is simply communicated through a felt frailty rather than a visual effect.
 	 */
 	public boolean accessibleToll = false;
+	/**
+	 * Let the disorientation/dread deepen in STRENGTH, not only in duration, as the burden climbs:
+	 * every this-many burden units past a toll's threshold raises that effect's amplifier by one
+	 * (0 = off — the toll only lengthens, the original behaviour). Faithful to a mental weight that
+	 * presses harder the more you lean on the Domain; clamped by {@link #tollMaxAmplifier} so it can
+	 * never become unsurvivable.
+	 */
+	public int tollIntensifyEvery = 15;
+	/** Hard ceiling on the toll effect amplifier produced by {@link #tollIntensifyEvery} (0..4). */
+	public int tollMaxAmplifier = 2;
 
 	// --- A harder world: more mobs to fight (the loop refights whatever you anchor on) ---
 	/** Spawn extra hostiles near you in dark spots as you explore, so dangerous groups actually form. */
@@ -115,6 +125,20 @@ public final class DomainConfig {
 	public boolean loopCueHeartbeat = true;
 	/** Immersive "spoken word" flavour text on /matrix set and the loop whisper. */
 	public boolean flavorText = true;
+	/**
+	 * When a death is NOT looped (you strayed outside the cube, or crossed into another world) — which
+	 * in Minecraft Hardcore is the death that ends the run — show a final spoken-word title recapping
+	 * how many times the Authority returned you before it could no longer reach you.
+	 */
+	public boolean finalReturnText = true;
+
+	// --- Reliability ---
+	/**
+	 * Persist the Matrix the instant a loop completes (not only on the ~30s timer), so a crash right
+	 * after a rewind can't roll back the loop count + burden you just paid. Turn off only if the extra
+	 * end-of-loop save ever causes a hitch.
+	 */
+	public boolean flushOnLoop = true;
 
 	// --- Achievements ---
 	/** On a loop, revoke any advancement earned since the Matrix was set (the redo rewinds them too). */

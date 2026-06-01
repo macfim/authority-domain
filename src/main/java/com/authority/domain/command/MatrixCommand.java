@@ -53,6 +53,13 @@ public final class MatrixCommand {
 							false);
 					return 1;
 				}))
+				.then(Commands.literal("diagnose").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					ctx.getSource().sendSuccess(
+							() -> Component.literal(AuthorityDomain.SNAPSHOTS.diagnose(player)),
+							false);
+					return 1;
+				}))
 				.then(Commands.literal("show").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					if (AuthorityDomain.SNAPSHOTS.showBoundary(player)) {
@@ -103,6 +110,7 @@ public final class MatrixCommand {
 				// Sandbox the loop: rewind everything, but no pressure — learn the mechanics in peace.
 				c.rewindToll = false;
 				c.xpTollLevels = 0;
+				c.tollIntensifyEvery = 0;
 				c.denserSpawns = false;
 				c.strongerMobs = false;
 				c.burdenRecoverPerMinute = 3.0;
@@ -115,6 +123,8 @@ public final class MatrixCommand {
 				c.tollDarknessAfterLoops = 45;
 				c.burdenRecoverPerMinute = 1.0;
 				c.xpTollLevels = 0;
+				c.tollIntensifyEvery = 15;
+				c.tollMaxAmplifier = 2;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 1;
@@ -128,6 +138,8 @@ public final class MatrixCommand {
 				c.tollDarknessAfterLoops = 25;
 				c.burdenRecoverPerMinute = 0.2;
 				c.xpTollLevels = 2;
+				c.tollIntensifyEvery = 10;
+				c.tollMaxAmplifier = 2;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 3;
@@ -155,6 +167,8 @@ public final class MatrixCommand {
 				case "burdenrecover" -> c.burdenRecoverPerMinute = Double.parseDouble(value);
 				case "xptoll" -> c.xpTollLevels = Integer.parseInt(value);
 				case "accessibletoll" -> c.accessibleToll = parseBool(value);
+				case "tollintensify" -> c.tollIntensifyEvery = Math.max(0, Integer.parseInt(value));
+				case "tollmaxamp" -> c.tollMaxAmplifier = Math.max(0, Math.min(4, Integer.parseInt(value)));
 				case "dimtravel" -> c.allowDimensionTravel = parseBool(value);
 				case "rewindtime" -> c.rewindTime = parseBool(value);
 				case "rewindweather" -> c.rewindWeather = parseBool(value);
@@ -166,6 +180,8 @@ public final class MatrixCommand {
 				case "loopcue" -> c.loopCue = parseBool(value);
 				case "loopcueheartbeat" -> c.loopCueHeartbeat = parseBool(value);
 				case "flavortext" -> c.flavorText = parseBool(value);
+				case "finalreturn" -> c.finalReturnText = parseBool(value);
+				case "flushonloop" -> c.flushOnLoop = parseBool(value);
 				case "deathmemory" -> c.rememberDeathCause = parseBool(value);
 				case "showloopcount" -> c.showLoopCount = parseBool(value);
 				case "rewindadvancements" -> c.rewindAdvancements = parseBool(value);
@@ -209,14 +225,16 @@ public final class MatrixCommand {
 				+ "§7 toll=§f" + c.rewindToll + " §7nauseaAfter=§f" + c.tollNauseaAfterLoops
 				+ " §7darknessAfter=§f" + c.tollDarknessAfterLoops
 				+ " §7burdenRecover=§f" + c.burdenRecoverPerMinute + " §7xpToll=§f" + c.xpTollLevels
-				+ " §7accessibleToll=§f" + c.accessibleToll + "\n"
+				+ " §7accessibleToll=§f" + c.accessibleToll
+				+ " §7tollIntensify=§f" + c.tollIntensifyEvery + " §7tollMaxAmp=§f" + c.tollMaxAmplifier + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather
 				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers
 				+ "§7,§fblocks=" + c.rewindBlocks + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7loopCue=§f" + c.loopCue + " §7loopCueHeartbeat=§f" + c.loopCueHeartbeat
-				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause + "\n"
+				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause
+				+ " §7finalReturn=§f" + c.finalReturnText + " §7flushOnLoop=§f" + c.flushOnLoop + "\n"
 				+ "§7 showLoopCount=§f" + c.showLoopCount + " §7rewindAdvancements=§f" + c.rewindAdvancements
 				+ " §7loopHistory=§f" + c.loopHistory + " §7loopHistoryMax=§f" + c.loopHistoryMax
 				+ " §7radius=§f" + c.defaultRadius + "\n"

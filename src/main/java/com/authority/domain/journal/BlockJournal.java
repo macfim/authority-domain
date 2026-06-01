@@ -124,6 +124,16 @@ public final class BlockJournal {
 		return n;
 	}
 
+	/** Distinct positions currently journaled across all dimensions (for /matrix diagnose). */
+	public static int journaledCount() {
+		return totalSize();
+	}
+
+	/** The hard cap past which further block changes stop being journaled (for /matrix diagnose). */
+	public static int cap() {
+		return BLOCK_CAP;
+	}
+
 	/**
 	 * Record the ORIGINAL state at {@code pos} the first time it is about to change. Called from
 	 * the mixin HEAD, so the level still holds the pre-change state. Records in whatever dimension

@@ -23,5 +23,7 @@
 	"authority_domain.boundary.left_dimension": "§cLeft the world — Matrix lost",
 	"authority_domain.journal_full": "§4Domain memory full — §c/matrix set§4 to renew",
 	"authority_domain.death.other_dimension": "§4Another world — Matrix lost",
-	"authority_domain.death.strayed": "§4Outside the Domain — Matrix lost"
+	"authority_domain.death.strayed": "§4Outside the Domain — Matrix lost",
+	"authority_domain.death.final.title": "§4The Authority could not reach you.",
+	"authority_domain.death.final.recap": "§7You returned §f%1$s§7 times. The weight remained. §8(burden %2$s)"
 }

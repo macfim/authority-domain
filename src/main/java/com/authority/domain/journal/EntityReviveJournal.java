@@ -82,7 +82,7 @@ public final class EntityReviveJournal {
 		// revived. Without this, a mob that spawned during the armed window (e.g. zombies at night) and was
 		// then killed would be resurrected on the loop and linger in the rewound (morning) world. When
 		// pruneSpawnedEntities is off nothing carries the tag, so this is a no-op and old behaviour stands.
-		if (entity.entityTags().contains(SpawnJournal.TAG)) {
+		if (SpawnJournal.isSpawnedThisArm(entity)) {
 			return;
 		}
 		DomainConfig cfg = DomainConfig.get();
@@ -94,12 +94,20 @@ public final class EntityReviveJournal {
 		if (cfg.reviveOnlyPlayerKills && !playerCaused && !known) {
 			return;
 		}
-		if (DEAD.size() >= Math.max(1, cfg.reviveJournalCap)) {
+		// A pre-existing (KNOWN) set-time creature is largely exempt from the SOFT cap: it genuinely existed
+		// at the checkpoint and (if lured/drifted beyond cube+margin) the cube snapshot doesn't cover it, so
+		// the revive journal is its only safety net — dropping it at the soft cap would lose a real set-time
+		// mob. But it still respects a generous HARD ceiling (16x), so culling a huge in-cube KNOWN farm in
+		// one armed window can't grow the journal without bound (those in-cube mobs are already restored by
+		// the cube snapshot, so dropping the overflow is harmless). The soft cap guards non-KNOWN floods.
+		int cap = Math.max(1, cfg.reviveJournalCap);
+		int limit = known ? cap * 16 : cap;
+		if (DEAD.size() >= limit) {
 			if (!warnedCap) {
 				warnedCap = true;
 				AuthorityDomain.LOGGER.warn(
-						"[Authority: Domain] Revive journal reached its cap ({}); further kills won't be revived this loop.",
-						cfg.reviveJournalCap);
+						"[Authority: Domain] Revive journal reached its cap ({}); further {} kills won't be revived this loop.",
+						limit, known ? "pre-existing" : "non-pre-existing");
 			}
 			return;
 		}
@@ -110,12 +118,20 @@ public final class EntityReviveJournal {
 		if (root instanceof Player) {
 			return; // riding a player — leave that stack alone
 		}
+		// A passenger that died while its VEHICLE survives must be recorded on its OWN. die() does not
+		// dismount the dying rider, so keying by the live root would file the entry under the surviving
+		// vehicle's UUID — and reviveAll would then find the vehicle alive and skip the whole stack, never
+		// bringing the rider back. saveAsPassenger writes the rider's full NBT (with its type id) without
+		// mutating the live vehicle; it revives standalone where it fell.
+		boolean rootGone = root.isRemoved() || (root instanceof LivingEntity rootLiving && !rootLiving.isAlive());
+		Entity recordEntity = (entity.isPassenger() && root != entity && !rootGone) ? entity : root;
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, serverLevel.registryAccess());
-			if (root.save(out)) {
-				List<UUID> stackUuids = root.getSelfAndPassengers().map(Entity::getUUID).toList();
-				DEAD.put(root.getUUID(), new Dead(serverLevel.dimension(), out.buildResult(), stackUuids));
+			boolean saved = recordEntity == root ? recordEntity.save(out) : recordEntity.saveAsPassenger(out);
+			if (saved) {
+				List<UUID> stackUuids = recordEntity.getSelfAndPassengers().map(Entity::getUUID).toList();
+				DEAD.put(recordEntity.getUUID(), new Dead(serverLevel.dimension(), out.buildResult(), stackUuids));
 			}
 		}
 	}

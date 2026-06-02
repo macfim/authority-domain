@@ -5,8 +5,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import com.authority.domain.AuthorityDomain;
+import com.authority.domain.config.DomainConfig;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -21,6 +23,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
@@ -220,6 +223,13 @@ public final class BlockJournal {
 				level.setBlock(pos, target, RESTORE_FLAGS);
 			}
 		}
+		// Clear the scheduled block-tick / fluid-tick queues at the reverted positions. A fluid/redstone/crop
+		// tick queued by the undone timeline would otherwise fire a tick AFTER the end-of-tick restore and
+		// re-mutate the geometry we just rolled back (flowing water re-spreading from a reverted position, a
+		// repeater/observer re-pulsing a reverted block). Scoped to EXACTLY the journaled positions, gated by config.
+		if (DomainConfig.get().rewindBlockTicks && !map.isEmpty()) {
+			clearScheduledTicks(level, map.keySet());
+		}
 		HolderLookup.Provider provider = level.registryAccess();
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
@@ -238,7 +248,25 @@ public final class BlockJournal {
 				}
 				be.loadWithComponents(TagValueInput.create(reporter, provider, nbt));
 				be.setChanged();
+				// setChanged only marks the chunk disk-dirty; also push the block-entity payload to clients
+				// so reverted sign text / lectern page / decorated-pot contents don't render stale until the
+				// chunk reloads.
+				level.getChunkSource().blockChanged(pos);
 			}
+		}
+	}
+
+	/**
+	 * Clear both scheduled-tick queues at EXACTLY the journaled positions (a 1-block box each), so a
+	 * fluid/redstone/crop tick queued by the undone timeline can't re-fire on a reverted block — without
+	 * touching ticks at untouched positions that merely fall inside the journal's bounding hull (clearing
+	 * by the hull would, e.g., freeze a free-running redstone clock the player never altered).
+	 */
+	private static void clearScheduledTicks(ServerLevel level, Set<BlockPos> positions) {
+		for (BlockPos pos : positions) {
+			BoundingBox single = new BoundingBox(pos);
+			level.getBlockTicks().clearArea(single);
+			level.getFluidTicks().clearArea(single);
 		}
 	}
 

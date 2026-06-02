@@ -108,6 +108,9 @@ public final class ContainerSnapshot {
 				}
 				be.loadWithComponents(TagValueInput.create(reporter, provider, s.nbt()));
 				be.setChanged();
+				// setChanged only marks the chunk disk-dirty; push the block-entity payload to clients too,
+				// so reverted container/sign/lectern visuals don't render stale until the chunk reloads.
+				level.getChunkSource().blockChanged(pos);
 			}
 		}
 	}

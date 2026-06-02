@@ -62,10 +62,31 @@ public final class SnapshotManager {
 	/** Disk-backed persistence, bound on server start; null until then. Server-thread access only. */
 	private MatrixStore store;
 	private int flushTicks;
+	/**
+	 * In-memory monotonic floor for per-Matrix spawn-prune nonces (see {@code SpawnJournal}). Each
+	 * {@code /matrix set} takes {@link #nextArmId()} — wall-clock based and strictly increasing — so a fresh
+	 * anchor always gets a nonce distinct from every prior one, EVEN across a relog where a cleared Matrix
+	 * left nothing on disk to seed from. (A plain reset-to-0 counter would reuse armId=1 after a clear+relog
+	 * and re-enable the stale-tag data loss the nonce exists to prevent.)
+	 */
+	private long lastArmId;
 
 	/** Apply the configured default radius (called once after the config loads). */
 	public void initRadiusFromConfig() {
 		setRadius(DomainConfig.get().defaultRadius);
+	}
+
+	/**
+	 * The next per-Matrix spawn-prune nonce: wall-clock based and strictly increasing, so it is never
+	 * reused even across a {@code /matrix clear} + relog — where the in-memory floor resets to 0 but the
+	 * wall clock has advanced past every previously issued nonce. This is what makes a leaked spawn tag
+	 * from a prior Matrix inert under a later one.
+	 */
+	private long nextArmId() {
+		long now = System.currentTimeMillis();
+		long next = now > lastArmId ? now : lastArmId + 1;
+		lastArmId = next;
+		return next;
 	}
 
 	/** Anchor the Matrix: snapshot the player + (optionally) entities + time/weather, and ARM the journals. */
@@ -74,7 +95,7 @@ public final class SnapshotManager {
 		ServerLevel level = player.level();
 		DomainConfig cfg = DomainConfig.get();
 
-		Matrix m = new Matrix(PlayerSnapshot.capture(player, radius));
+		Matrix m = new Matrix(PlayerSnapshot.capture(player, radius, cfg.entityMargin));
 		if (cfg.rewindEntities) {
 			// Capture a MARGIN beyond the cube too, so a pet/villager/animal that sits just outside the
 			// Domain (tamed, named, bred, traded after the anchor) is still rewound — the leash keeps the
@@ -96,6 +117,7 @@ public final class SnapshotManager {
 			m.advancements = AdvancementSnapshot.capture(player);
 		}
 		m.loops = 0; // a fresh anchor starts a fresh loop count
+		m.armId = nextArmId(); // a fresh, never-reused spawn-prune nonce so a prior Matrix's leaked tags are inert
 		burden.putIfAbsent(id, 0.0); // …but the mental burden carries over — only real time eases it
 
 		matrices.put(id, m);
@@ -110,7 +132,7 @@ public final class SnapshotManager {
 		// loop or clear.
 		BlockJournal.arm();
 		EntityReviveJournal.arm();
-		SpawnJournal.arm();
+		SpawnJournal.arm(m.armId);
 		// Durably mark every entity that already exists as PRE-DATING this Matrix, so a chunk reload of a
 		// pre-existing creature (even after a full relog) is never mistaken for a fresh spawn and swept.
 		SpawnJournal.markKnownLoaded(server);
@@ -386,11 +408,13 @@ public final class SnapshotManager {
 		if (cfg.rewindEntities) {
 			try {
 				if (m.entities != null) {
-					// Restore over the SAME inflated region the capture used, so the intruder-scan covers the
-					// margin ring too (symmetric capture/restore — no foreign mob left standing in the ring).
+					// Restore over the SAME inflated region the capture used — using the margin STORED on the
+					// snapshot, not the live config, so a /matrix config entitymargin edit between set and loop
+					// can't widen the intruder-scan past what was captured (which would delete pre-existing
+					// entities in the new outer ring) or shrink it (leaving foreign mobs un-reverted).
 					m.entities.restore(anchorLevel,
 							domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius)
-									.inflate(Math.max(0, cfg.entityMargin)));
+									.inflate(snap.entityMargin));
 				}
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity restore failed; continuing the loop.", ex);
@@ -687,6 +711,7 @@ public final class SnapshotManager {
 		matrices.clear();
 		burden.clear();
 		flushTicks = 0;
+		lastArmId = 0;
 		BlockJournal.disarm();
 		EntityReviveJournal.disarm();
 		SpawnJournal.disarm();
@@ -735,6 +760,8 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Advancement layer for Matrix {} dropped (corrupt).", id, ex);
 			}
 			m.loops = md.loops();
+			m.armId = md.armId();
+			lastArmId = Math.max(lastArmId, md.armId()); // a future /matrix set stays distinct from saved nonces
 			burden.put(id, md.burden());
 			try {
 				BlockJournal.loadFrom(provider, md.journal());
@@ -750,7 +777,10 @@ public final class SnapshotManager {
 		// kills wouldn't revive (the exact symptom of the just-fixed revive bug, returning post-relog).
 		// Re-arm them whenever a Matrix was loaded so the armed invariant holds across a restart.
 		if (!matrices.isEmpty()) {
-			SpawnJournal.arm();
+			// Re-arm with the SAVED nonce so the Matrix's spawn tags stay recognizable after a relog (a fresh
+			// nonce would make this session's own spawns look foreign). lastArmId == the loaded Matrix's nonce
+			// here (single-player keeps one Matrix).
+			SpawnJournal.arm(lastArmId);
 			EntityReviveJournal.arm();
 			// No KNOWN re-seed needed on relog: the durable authority_domain_known tag lives in entity NBT,
 			// so a set-time entity is recognized as pre-existing the moment its chunk reloads after a restart.
@@ -777,6 +807,7 @@ public final class SnapshotManager {
 					m.containers != null ? m.containers.toTag(provider) : new CompoundTag(),
 					burden.getOrDefault(id, 0.0),
 					m.advancements != null ? m.advancements.toTag(provider) : new CompoundTag(),
+					m.armId,
 					MatrixStore.CURRENT_SCHEMA));
 		}
 		store.set(list);

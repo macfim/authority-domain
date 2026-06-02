@@ -26,6 +26,13 @@ final class Matrix {
 	/** How many times this Matrix has looped back since it was anchored. */
 	int loops;
 
+	/**
+	 * Per-Matrix nonce for the spawn-prune journal's tags (see {@code SpawnJournal}). Persisted so the same
+	 * Matrix re-arms with the same nonce across a relog (its spawn tags stay recognizable), while a fresh
+	 * {@code /matrix set} gets a new one (a prior Matrix's leaked tags become inert).
+	 */
+	long armId;
+
 	/** Last death cause, kept for the loop-memory log. Null until a death. */
 	Component lastDeath;
 

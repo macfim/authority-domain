@@ -175,6 +175,7 @@ public final class MatrixCommand {
 				case "rewindentities" -> c.rewindEntities = parseBool(value);
 				case "rewindcontainers" -> c.rewindContainers = parseBool(value);
 				case "rewindblocks" -> c.rewindBlocks = parseBool(value);
+				case "rewindblockticks" -> c.rewindBlockTicks = parseBool(value);
 				case "boundary" -> c.boundaryParticles = parseBool(value);
 				case "warndistance" -> c.boundaryWarnDistance = Integer.parseInt(value);
 				case "loopcue" -> c.loopCue = parseBool(value);
@@ -195,6 +196,8 @@ public final class MatrixCommand {
 				case "resetcooldowns" -> c.resetItemCooldowns = parseBool(value);
 				case "rewindgamemode" -> c.rewindGameMode = parseBool(value);
 				case "rewindmount" -> c.rewindMount = parseBool(value);
+				case "rewindplayerextras" -> c.rewindPlayerExtras = parseBool(value);
+				case "rewindwardenwarning" -> c.rewindWardenWarning = parseBool(value);
 				case "rewindspawnpoint" -> c.rewindSpawnPoint = parseBool(value);
 				case "rewindraids" -> c.rewindRaids = parseBool(value);
 				case "prunespawned" -> c.pruneSpawnedEntities = parseBool(value);
@@ -232,7 +235,7 @@ public final class MatrixCommand {
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather
 				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers
-				+ "§7,§fblocks=" + c.rewindBlocks + "\n"
+				+ "§7,§fblocks=" + c.rewindBlocks + "§7,§fblockTicks=" + c.rewindBlockTicks + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7loopCue=§f" + c.loopCue + " §7loopCueHeartbeat=§f" + c.loopCueHeartbeat
 				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause
@@ -246,7 +249,8 @@ public final class MatrixCommand {
 				+ "§7 resetCooldowns=§f" + c.resetItemCooldowns + " §7rewindGameMode=§f" + c.rewindGameMode
 				+ " §7rewindMount=§f" + c.rewindMount + " §7rewindRaids=§f" + c.rewindRaids
 				+ " §7rewindSpawnPoint=§f" + c.rewindSpawnPoint
-				+ " §7pruneSpawned=§f" + c.pruneSpawnedEntities + "\n"
+				+ " §7pruneSpawned=§f" + c.pruneSpawnedEntities
+				+ " §7playerExtras=§f" + c.rewindPlayerExtras + " §7wardenWarning=§f" + c.rewindWardenWarning + "\n"
 				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
 				+ " §7allowCreepers=§f" + c.denserSpawnsCreepers
 				+ " §7strongerMobs=§f" + c.strongerMobs + " §7mobStrength=§f" + c.mobStrength;

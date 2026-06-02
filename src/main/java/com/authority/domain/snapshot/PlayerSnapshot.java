@@ -23,6 +23,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.warden.WardenSpawnTracker;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.food.FoodData;
@@ -93,6 +94,23 @@ public final class PlayerSnapshot {
 	private int timeSinceRest;
 	/** Hidden food-exhaustion accumulator at set-time, so restored saturation doesn't drain early on a loop. */
 	private float exhaustion;
+	/** Air-supply bubbles at set-time — re-applied after the transient reset (which would force full air). */
+	private int airSupply;
+	/** Remaining fire ticks at set-time, so anchoring while on fire loops back still burning, not cleaned. */
+	private int fireTicks;
+	/** Powder-snow freeze ticks at set-time, likewise restored rather than zeroed by the transient reset. */
+	private int freezeTicks;
+	/** Hidden food regen/starve cadence timer at set-time, so the first food tick after a loop matches. */
+	private int foodTickTimer;
+	/** Warden spawn-warning meter (sculk-shrieker level) at set-time, so a loop doesn't carry it forward. */
+	private int wardenWarning;
+	/**
+	 * The entity-capture inflate margin (blocks beyond the cube) used when this Matrix was set. Stored so
+	 * the loop's intruder-scan region exactly mirrors what was captured even if {@code /matrix config
+	 * entitymargin} is edited live between set and loop — otherwise widening it would delete pre-existing
+	 * entities in the new outer ring that were never captured.
+	 */
+	public int entityMargin;
 
 	private PlayerSnapshot(ResourceKey<Level> dimension, double x, double y, double z, float yaw,
 			float pitch, int radius, float health, int xpLevel, int xpTotal, float xpProgress,
@@ -120,7 +138,7 @@ public final class PlayerSnapshot {
 	}
 
 	/** Snapshot the player's full state at their current position. */
-	public static PlayerSnapshot capture(ServerPlayer player, int radius) {
+	public static PlayerSnapshot capture(ServerPlayer player, int radius, int entityMargin) {
 		ServerLevel level = player.level();
 
 		Inventory inv = player.getInventory();
@@ -173,6 +191,12 @@ public final class PlayerSnapshot {
 		snap.respawnConfig = player.getRespawnConfig();
 		snap.timeSinceRest = player.getStats().getValue(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
 		snap.exhaustion = ((FoodDataAccessor) (Object) food).authoritydomain$getExhaustion();
+		snap.airSupply = player.getAirSupply();
+		snap.fireTicks = player.getRemainingFireTicks();
+		snap.freezeTicks = player.getTicksFrozen();
+		snap.foodTickTimer = ((FoodDataAccessor) (Object) food).authoritydomain$getTickTimer();
+		snap.wardenWarning = player.getWardenSpawnTracker().map(WardenSpawnTracker::getWarningLevel).orElse(0);
+		snap.entityMargin = Math.max(0, entityMargin);
 		return snap;
 	}
 
@@ -256,6 +280,23 @@ public final class PlayerSnapshot {
 		// Absorption hearts you had when the Matrix was set: resetTransientState zeroed them (to strip
 		// absorption GAINED mid-loop), so re-apply the genuine set-time value here, like fall distance.
 		player.setAbsorptionAmount(absorption);
+
+		// Air / fire / freeze and the hidden food-tick timer: resetTransientState above forced these to a
+		// CLEAN slate (full air, no fire, no freeze), which is wrong for a faithful loop — anchoring while
+		// drowning / on fire / freezing should loop back into that state, exactly as fall distance and
+		// absorption do. Re-apply the set-time values here, after the reset.
+		if (DomainConfig.get().rewindPlayerExtras) {
+			player.setAirSupply(airSupply);
+			player.setRemainingFireTicks(fireTicks);
+			player.setTicksFrozen(freezeTicks);
+			((FoodDataAccessor) (Object) player.getFoodData()).authoritydomain$setTickTimer(foodTickTimer);
+		}
+		// Warden spawn-warning meter: roll the sculk-shrieker level back so a Warden can't be summoned on a
+		// timeline that no longer happened. The tracker is Optional; ifPresent makes it a safe no-op.
+		if (DomainConfig.get().rewindWardenWarning) {
+			final int warning = wardenWarning;
+			player.getWardenSpawnTracker().ifPresent(t -> t.setWarningLevel(warning));
+		}
 
 		// Respawn point: undo a bed/anchor set AFTER the Matrix was anchored (a null config = no spawn at
 		// anchor time, so clear it too). Gated; best-effort so it can never disrupt the loop.
@@ -396,6 +437,12 @@ public final class PlayerSnapshot {
 			out.putFloat("absorption", absorption);
 			out.putFloat("exhaustion", exhaustion);
 			out.putInt("timeSinceRest", timeSinceRest);
+			out.putInt("airSupply", airSupply);
+			out.putInt("fireTicks", fireTicks);
+			out.putInt("freezeTicks", freezeTicks);
+			out.putInt("foodTickTimer", foodTickTimer);
+			out.putInt("wardenWarning", wardenWarning);
+			out.putInt("entityMargin", entityMargin);
 			if (respawnConfig != null) {
 				out.store("respawn", ServerPlayer.RespawnConfig.CODEC, respawnConfig);
 			}
@@ -463,6 +510,18 @@ public final class PlayerSnapshot {
 			snap.absorption = in.getFloatOr("absorption", 0.0F);
 			snap.exhaustion = in.getFloatOr("exhaustion", 0.0F);
 			snap.timeSinceRest = in.getIntOr("timeSinceRest", 0);
+			// New optional fields (older saves lack them): air defaults to full (300), the rest to a clean
+			// slate — exactly the pre-fix behaviour. entityMargin defaults to 0: a genuinely pre-margin save
+			// captured entities at the PLAIN cube (no inflate), so the loop's intruder-scan must match that
+			// (a live-config default would widen the scan past the captured region and delete never-captured
+			// outer-ring entities). Every margin-aware save writes the tag unconditionally, so 0 only ever
+			// applies to true pre-margin saves.
+			snap.airSupply = in.getIntOr("airSupply", 300);
+			snap.fireTicks = in.getIntOr("fireTicks", 0);
+			snap.freezeTicks = in.getIntOr("freezeTicks", 0);
+			snap.foodTickTimer = in.getIntOr("foodTickTimer", 0);
+			snap.wardenWarning = in.getIntOr("wardenWarning", 0);
+			snap.entityMargin = in.getIntOr("entityMargin", 0);
 			snap.respawnConfig = in.read("respawn", ServerPlayer.RespawnConfig.CODEC).orElse(null);
 			return snap;
 		}

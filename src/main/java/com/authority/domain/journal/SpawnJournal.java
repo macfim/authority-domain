@@ -21,23 +21,33 @@ import net.minecraft.world.entity.player.Player;
  *       the cube snapshot never saw them, so a spawner farm by your anchor would accumulate every redo.</li>
  * </ul>
  *
- * <p>Mechanism: on {@code ServerEntityEvents.ENTITY_LOAD} while armed, stamp the {@link #TAG} scoreboard
- * tag (persisted in the entity's NBT, so it survives chunk unload/relog). On a loop, sweep every loaded
- * entity in every dimension and discard the tagged ones.
+ * <p>Mechanism: on {@code ServerEntityEvents.ENTITY_LOAD} while armed, stamp a spawn tag (the {@link #TAG}
+ * prefix plus the Matrix's nonce) persisted in the entity's NBT, so it survives chunk unload/relog. On a
+ * loop, sweep every loaded entity in every dimension and discard the ones carrying the CURRENT nonce.
  *
  * <p>The danger is that {@code ENTITY_LOAD} also fires on chunk RELOAD, so a creature that PRE-DATES the
  * Matrix and whose chunk merely cycled would be mistaken for a fresh spawn and wrongly swept. To prevent
  * that we stamp a SECOND durable tag, {@link #KNOWN_TAG}, on every entity that exists at {@code /matrix
  * set} time (see {@link #markKnownLoaded}); anything carrying it is never tagged or swept. Because it
- * lives in the entity's NBT it survives a full relog — unlike an in-memory set, which a restart empties —
- * so a set-time pet/villager/animal whose chunk cycles after a restart still survives the loop. It also
- * makes a stale {@link #TAG} from a prior Matrix harmless: the entity is re-marked KNOWN by the next
- * {@code /matrix set}, so the next loop won't delete it.
+ * lives in the entity's NBT it survives a full relog, so a set-time pet/villager/animal whose chunk cycles
+ * after a restart still survives the loop.
  *
- * <p>In-memory armed flag only; the durable state is the two per-entity tags. Single-player, like the rest.
+ * <p>A spawn tag from a PRIOR Matrix is made harmless by the per-Matrix nonce, NOT by relying on re-marking
+ * it KNOWN: the previous design left a tag from Matrix-1 (leaked in unloaded-chunk NBT past a clear) able to
+ * delete a legitimately pre-existing entity once Matrix-2 was set, because {@code markKnownLoaded} only
+ * reaches LOADED entities. Now the sweep matches only the current nonce, so a prior Matrix's tag is inert;
+ * when such a stale-tagged entity reloads, {@link #onEntityLoad} strips the foreign tag and marks it KNOWN
+ * (it pre-dates the current Matrix), closing that data-loss path.
+ *
+ * <p>In-memory armed flag only; the durable state is the per-entity tags + the persisted nonce. Single-player.
  */
 public final class SpawnJournal {
-	/** Scoreboard tag stamped on entities born while armed; swept on a loop. */
+	/**
+	 * Scoreboard-tag PREFIX stamped on entities born while armed; swept on a loop. The full tag carries a
+	 * per-Matrix nonce ({@code TAG + "_" + armId}) so a tag stamped under one Matrix can never be mistaken
+	 * for one stamped under another (see {@link #arm(long)}). The bare prefix is also the legacy (pre-nonce)
+	 * tag form, recognized when stripping stale tags.
+	 */
 	public static final String TAG = "authority_domain_spawned";
 	/** Durable tag marking an entity that PRE-DATES the current Matrix — never tagged or swept. */
 	public static final String KNOWN_TAG = "authority_domain_known";
@@ -45,6 +55,21 @@ public final class SpawnJournal {
 	private static boolean active = false;
 	/** True while a loop is re-adding restored entities, so we don't tag them as "spawned since". */
 	private static boolean restoring = false;
+	/**
+	 * The {@code pruneSpawnedEntities} config value LATCHED at arm time. Read by both {@link #onEntityLoad}
+	 * (which tags) and {@link #sweep} (which discards), so flipping the config live with {@code /matrix
+	 * config prunespawned} mid-armed-window can't leave the tag-stamping and the sweep out of sync.
+	 */
+	private static boolean prunePolicy = false;
+	/**
+	 * The current Matrix's nonce, set at {@link #arm(long)} and persisted with the Matrix. The spawn tag is
+	 * {@code TAG + "_" + armId}, so a leaked tag from a PRIOR Matrix (e.g. one that survived in unloaded-chunk
+	 * NBT past a {@code /matrix clear}) carries a different armId and is therefore inert under this Matrix —
+	 * it can never be swept as "spawned since", which previously deleted legitimately pre-existing entities.
+	 */
+	private static long armId = 0L;
+	/** Cached {@code TAG + "_" + armId} for the current Matrix, recomputed on each {@link #arm(long)}. */
+	private static String currentTag = TAG;
 
 	private SpawnJournal() {
 	}
@@ -53,8 +78,27 @@ public final class SpawnJournal {
 		return active;
 	}
 
-	public static void arm() {
+	/** The current Matrix's spawn-tag nonce (persisted, so it stays stable across a relog). */
+	public static long armId() {
+		return armId;
+	}
+
+	/** Arm with the Matrix's persisted nonce, so its spawn tags stay recognizable across a relog. */
+	public static void arm(long matrixArmId) {
 		active = true;
+		prunePolicy = DomainConfig.get().pruneSpawnedEntities;
+		armId = matrixArmId;
+		currentTag = TAG + "_" + armId;
+	}
+
+	/** True if the entity was tagged as spawned-since under the CURRENT Matrix (not a prior one). */
+	public static boolean isSpawnedThisArm(Entity entity) {
+		return entity.entityTags().contains(currentTag);
+	}
+
+	/** Whether a scoreboard tag is one of our spawn tags — the current nonce, a prior one, or legacy bare. */
+	private static boolean isSpawnTag(String tag) {
+		return tag.equals(TAG) || tag.startsWith(TAG + "_");
 	}
 
 	public static void disarm() {
@@ -88,18 +132,46 @@ public final class SpawnJournal {
 		if (!active || restoring || entity instanceof Player) {
 			return; // restoring: the cube snapshot / revive journal are re-adding set-time entities
 		}
-		if (!DomainConfig.get().pruneSpawnedEntities) {
-			return;
+		if (!prunePolicy) {
+			return; // prune was off when this Matrix was armed (latched, ignores a live mid-window toggle)
 		}
-		if (entity.entityTags().contains(TAG)) {
-			return; // already stamped (e.g. chunk reload of a previously-tagged entity)
+		if (entity.entityTags().contains(currentTag)) {
+			return; // already stamped under THIS Matrix (e.g. chunk reload of a previously-tagged entity)
 		}
 		if (entity.entityTags().contains(KNOWN_TAG)) {
 			return; // existed when the Matrix was armed — a chunk-reload, not a fresh spawn; never tag it
 		}
-		// Loose loot + XP always; other entities (mobs, projectiles, falling blocks) too — anything that
-		// came into being after the anchor and would otherwise linger across the rewind.
-		entity.addTag(TAG);
+		if (hasForeignSpawnTag(entity)) {
+			// Tagged as spawned-since under a PRIOR Matrix (now cleared) and leaked here in chunk NBT. It
+			// therefore already existed before THIS Matrix was set, so it PRE-DATES this checkpoint: strip the
+			// stale tag and mark it KNOWN so neither the sweep nor the cube intruder-scan can destroy it.
+			// Never stamp it as spawned-this-arm.
+			stripForeignSpawnTags(entity);
+			entity.addTag(KNOWN_TAG);
+			return;
+		}
+		// A genuinely fresh spawn under the current Matrix: loose loot + XP, mobs, projectiles, falling
+		// blocks — anything that came into being after the anchor and would otherwise linger across a rewind.
+		entity.addTag(currentTag);
+	}
+
+	/** True if the entity carries a spawn tag from a DIFFERENT armed window than the current one. */
+	private static boolean hasForeignSpawnTag(Entity entity) {
+		for (String tag : entity.entityTags()) {
+			if (isSpawnTag(tag) && !tag.equals(currentTag)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Remove every spawn tag that isn't the current Matrix's nonce (stale prior-Matrix / legacy tags). */
+	private static void stripForeignSpawnTags(Entity entity) {
+		for (String tag : new ArrayList<>(entity.entityTags())) {
+			if (isSpawnTag(tag) && !tag.equals(currentTag)) {
+				entity.removeTag(tag);
+			}
+		}
 	}
 
 	/**
@@ -110,8 +182,8 @@ public final class SpawnJournal {
 	 */
 	public static void sweep(MinecraftServer server) {
 		restoring = true;
-		if (!DomainConfig.get().pruneSpawnedEntities) {
-			return;
+		if (!prunePolicy) {
+			return; // prune was off when this Matrix was armed (latched at arm time)
 		}
 		for (ServerLevel level : server.getAllLevels()) {
 			// Collect first, discard after: calling discard() while iterating getAllEntities() mutates
@@ -125,8 +197,8 @@ public final class SpawnJournal {
 				if (entity.entityTags().contains(KNOWN_TAG)) {
 					continue; // pre-dates the Matrix — never sweep it, even if it carries a stale spawn tag
 				}
-				if (entity.entityTags().contains(TAG)) {
-					doomed.add(entity);
+				if (entity.entityTags().contains(currentTag)) {
+					doomed.add(entity); // spawned-since under THIS Matrix (a prior Matrix's nonce is ignored)
 				}
 			}
 			for (Entity entity : doomed) {
@@ -152,8 +224,14 @@ public final class SpawnJournal {
 		}
 		for (ServerLevel level : server.getAllLevels()) {
 			for (Entity entity : level.getAllEntities()) {
-				if (entity != null && entity.entityTags().contains(TAG)) {
-					entity.removeTag(TAG);
+				if (entity == null) {
+					continue;
+				}
+				// Strip every spawn tag form (current nonce, a prior Matrix's, or the legacy bare tag).
+				for (String tag : new ArrayList<>(entity.entityTags())) {
+					if (isSpawnTag(tag)) {
+						entity.removeTag(tag);
+					}
 				}
 			}
 		}

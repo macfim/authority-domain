@@ -40,6 +40,12 @@ public final class DomainConfig {
 	public boolean rewindContainers = true;
 	public boolean rewindTime = true;
 	public boolean rewindWeather = true;
+	/**
+	 * On a loop, clear the scheduled block-tick / fluid-tick queues over the reverted region, so a
+	 * fluid/redstone/crop tick queued by the undone timeline can't fire after the rewind and re-mutate a
+	 * block we just rolled back (flowing water re-spreading, a repeater re-pulsing). Part of rewindBlocks.
+	 */
+	public boolean rewindBlockTicks = true;
 
 	// --- The price of the redo (an accumulating MENTAL burden) ---
 	/** Apply the rewind toll: disorientation once the burden mounts, dread later still as it climbs. */
@@ -111,6 +117,14 @@ public final class DomainConfig {
 	public boolean rewindGameMode = true;
 	/** Re-mount the vehicle (horse/boat/minecart) you anchored on, after the loop. */
 	public boolean rewindMount = true;
+	/**
+	 * Restore air supply, fire ticks, freeze ticks and the hidden food-tick timer to their set-time
+	 * values on a loop, instead of resetting them to a clean slate. Faithful to "the exact moment" —
+	 * anchoring while drowning / on fire / freezing loops back into that state (like fall distance).
+	 */
+	public boolean rewindPlayerExtras = true;
+	/** Rewind the Warden spawn-warning meter (sculk-shrieker level), so a loop can't carry it forward. */
+	public boolean rewindWardenWarning = true;
 	/** Rewind the respawn point (bed / charged anchor) to its set-time value, undoing a post-anchor sleep. */
 	public boolean rewindSpawnPoint = true;
 	/** Stop any raid that started during the loop when rewinding. */

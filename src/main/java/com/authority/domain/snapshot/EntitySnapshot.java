@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
+import com.authority.domain.journal.SpawnJournal;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -163,7 +164,15 @@ public final class EntitySnapshot {
 		//     rebuild — keep that one rather than delete it with nothing to put back.
 		for (Entity e : level.getEntitiesOfClass(Entity.class, cube, e -> !(e instanceof Player))) {
 			UUID uuid = e.getUUID();
-			if (!allSavedUuids.contains(uuid) || willReplace.contains(uuid)) {
+			boolean saved = allSavedUuids.contains(uuid);
+			// A pre-existing (KNOWN-tagged) entity that was never captured — it sat outside cube+margin at
+			// set-time — but has since drifted into the scan region must NOT be destroyed: we have no
+			// set-time position to relocate it to, and deleting it would lose a tamed/named pet or villager.
+			// Leave it in place. Genuinely spawned-since entities are not KNOWN and the SpawnJournal owns them.
+			if (!saved && e.entityTags().contains(SpawnJournal.KNOWN_TAG)) {
+				continue;
+			}
+			if (!saved || willReplace.contains(uuid)) {
 				toRemove.add(uuid);
 			}
 		}

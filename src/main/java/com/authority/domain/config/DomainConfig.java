@@ -46,6 +46,12 @@ public final class DomainConfig {
 	 * block we just rolled back (flowing water re-spreading, a repeater re-pulsing). Part of rewindBlocks.
 	 */
 	public boolean rewindBlockTicks = true;
+	/**
+	 * After reverting a container's / block-entity's contents on a loop, re-evaluate adjacent comparators so
+	 * redstone driven by fill level matches the rewound contents instead of the looted-era signal. Part of
+	 * the rewindBlocks / rewindContainers restore.
+	 */
+	public boolean rewindComparatorUpdates = true;
 
 	// --- The price of the redo (an accumulating MENTAL burden) ---
 	/** Apply the rewind toll: disorientation once the burden mounts, dread later still as it climbs. */
@@ -125,6 +131,8 @@ public final class DomainConfig {
 	public boolean rewindPlayerExtras = true;
 	/** Rewind the Warden spawn-warning meter (sculk-shrieker level), so a loop can't carry it forward. */
 	public boolean rewindWardenWarning = true;
+	/** Rewind the enchanting-table RNG seed, so post-loop table offers match the anchored timeline. */
+	public boolean rewindEnchantmentSeed = true;
 	/** Rewind the respawn point (bed / charged anchor) to its set-time value, undoing a post-anchor sleep. */
 	public boolean rewindSpawnPoint = true;
 	/** Stop any raid that started during the loop when rewinding. */

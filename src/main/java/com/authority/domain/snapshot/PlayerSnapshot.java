@@ -10,6 +10,7 @@ import java.util.UUID;
 import com.authority.domain.AuthorityDomain;
 import com.authority.domain.config.DomainConfig;
 import com.authority.domain.mixin.FoodDataAccessor;
+import com.authority.domain.mixin.PlayerEnchantmentSeedAccessor;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -111,6 +112,14 @@ public final class PlayerSnapshot {
 	 * entities in the new outer ring that were never captured.
 	 */
 	public int entityMargin;
+	/** Creative fly speed (Abilities) at set-time, rewound inside the game-mode/ability block. */
+	private float flyingSpeed = 0.05F;
+	/** Walk-speed multiplier (Abilities) at set-time, rewound inside the game-mode/ability block. */
+	private float walkingSpeed = 0.1F;
+	/** Enchanting-table RNG seed at set-time, so post-loop table offers match the anchored timeline. */
+	private int enchantmentSeed;
+	/** Whether the enchantment seed was captured (older saves lack it — then restore is skipped). */
+	private boolean enchantSeedCaptured;
 
 	private PlayerSnapshot(ResourceKey<Level> dimension, double x, double y, double z, float yaw,
 			float pitch, int radius, float health, int xpLevel, int xpTotal, float xpProgress,
@@ -197,6 +206,10 @@ public final class PlayerSnapshot {
 		snap.foodTickTimer = ((FoodDataAccessor) (Object) food).authoritydomain$getTickTimer();
 		snap.wardenWarning = player.getWardenSpawnTracker().map(WardenSpawnTracker::getWarningLevel).orElse(0);
 		snap.entityMargin = Math.max(0, entityMargin);
+		snap.flyingSpeed = ab.getFlyingSpeed();
+		snap.walkingSpeed = ab.getWalkingSpeed();
+		snap.enchantmentSeed = player.getEnchantmentSeed();
+		snap.enchantSeedCaptured = true;
 		return snap;
 	}
 
@@ -265,6 +278,8 @@ public final class PlayerSnapshot {
 			ab.mayfly = abMayfly;
 			ab.instabuild = abInstabuild;
 			ab.mayBuild = abMayBuild;
+			ab.setFlyingSpeed(flyingSpeed);
+			ab.setWalkingSpeed(walkingSpeed);
 			player.onUpdateAbilities(); // resync the client
 		}
 
@@ -296,6 +311,11 @@ public final class PlayerSnapshot {
 		if (DomainConfig.get().rewindWardenWarning) {
 			final int warning = wardenWarning;
 			player.getWardenSpawnTracker().ifPresent(t -> t.setWarningLevel(warning));
+		}
+		// Enchantment seed: roll the enchanting-table RNG back so post-loop offers match the anchored
+		// timeline. Skipped for older saves that never captured it (enchantSeedCaptured == false).
+		if (enchantSeedCaptured && DomainConfig.get().rewindEnchantmentSeed) {
+			((PlayerEnchantmentSeedAccessor) (Object) player).authoritydomain$setEnchantmentSeed(enchantmentSeed);
 		}
 
 		// Respawn point: undo a bed/anchor set AFTER the Matrix was anchored (a null config = no spawn at
@@ -443,6 +463,10 @@ public final class PlayerSnapshot {
 			out.putInt("foodTickTimer", foodTickTimer);
 			out.putInt("wardenWarning", wardenWarning);
 			out.putInt("entityMargin", entityMargin);
+			out.putFloat("flyingSpeed", flyingSpeed);
+			out.putFloat("walkingSpeed", walkingSpeed);
+			out.putInt("enchantmentSeed", enchantmentSeed);
+			out.putBoolean("enchantSeedCaptured", enchantSeedCaptured);
 			if (respawnConfig != null) {
 				out.store("respawn", ServerPlayer.RespawnConfig.CODEC, respawnConfig);
 			}
@@ -522,6 +546,10 @@ public final class PlayerSnapshot {
 			snap.foodTickTimer = in.getIntOr("foodTickTimer", 0);
 			snap.wardenWarning = in.getIntOr("wardenWarning", 0);
 			snap.entityMargin = in.getIntOr("entityMargin", 0);
+			snap.flyingSpeed = in.getFloatOr("flyingSpeed", 0.05F);
+			snap.walkingSpeed = in.getFloatOr("walkingSpeed", 0.1F);
+			snap.enchantmentSeed = in.getIntOr("enchantmentSeed", 0);
+			snap.enchantSeedCaptured = in.getBooleanOr("enchantSeedCaptured", false);
 			snap.respawnConfig = in.read("respawn", ServerPlayer.RespawnConfig.CODEC).orElse(null);
 			return snap;
 		}

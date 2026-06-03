@@ -252,6 +252,11 @@ public final class BlockJournal {
 				// so reverted sign text / lectern page / decorated-pot contents don't render stale until the
 				// chunk reloads.
 				level.getChunkSource().blockChanged(pos);
+				// Re-evaluate adjacent comparators reading this block-entity's fill level (same reason as
+				// ContainerSnapshot — the wholesale NBT reload bypasses the vanilla comparator-update path).
+				if (DomainConfig.get().rewindComparatorUpdates) {
+					level.updateNeighbourForOutputSignal(pos, level.getBlockState(pos).getBlock());
+				}
 			}
 		}
 	}
@@ -281,6 +286,10 @@ public final class BlockJournal {
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
 			out.putBoolean("active", active);
+			// Persist the sticky "last rewind was partial (cap hit)" flag so the in-game "memory full —
+			// re-set Matrix" warning survives a relog instead of silently vanishing while the world stays
+			// desynced past the cap.
+			out.putBoolean("lastRewindPartial", lastRewindPartial);
 			List<SavedDim> dims = new ArrayList<>();
 			for (Map.Entry<ResourceKey<Level>, Map<BlockPos, Entry>> dimEntry : JOURNALS.entrySet()) {
 				List<SavedBlock> list = new ArrayList<>(dimEntry.getValue().size());
@@ -305,6 +314,7 @@ public final class BlockJournal {
 			JOURNALS.clear();
 			warnedCap = false;
 			active = in.getBooleanOr("active", false);
+			lastRewindPartial = in.getBooleanOr("lastRewindPartial", false);
 			for (SavedDim sd : in.read("dims", SavedDim.CODEC.listOf()).orElse(List.of())) {
 				Map<BlockPos, Entry> map = JOURNALS.computeIfAbsent(sd.dim(), k -> new HashMap<>());
 				for (SavedBlock sb : sd.blocks()) {

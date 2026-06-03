@@ -100,7 +100,10 @@ public final class EntityReviveJournal {
 		// mob. But it still respects a generous HARD ceiling (16x), so culling a huge in-cube KNOWN farm in
 		// one armed window can't grow the journal without bound (those in-cube mobs are already restored by
 		// the cube snapshot, so dropping the overflow is harmless). The soft cap guards non-KNOWN floods.
-		int cap = Math.max(1, cfg.reviveJournalCap);
+		// Clamp at the use site (not just the /matrix config path): a hand-edited config JSON bypasses the
+		// command's 1..4096 clamp, and an absurd value would overflow cap*16 to a NEGATIVE int — making the
+		// guard always true and silently dropping every revive (incl. KNOWN set-time mobs). 4096*16 is safe.
+		int cap = Math.max(1, Math.min(4096, cfg.reviveJournalCap));
 		int limit = known ? cap * 16 : cap;
 		if (DEAD.size() >= limit) {
 			if (!warnedCap) {

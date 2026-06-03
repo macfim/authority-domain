@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.authority.domain.AuthorityDomain;
+import com.authority.domain.config.DomainConfig;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -111,6 +112,12 @@ public final class ContainerSnapshot {
 				// setChanged only marks the chunk disk-dirty; push the block-entity payload to clients too,
 				// so reverted container/sign/lectern visuals don't render stale until the chunk reloads.
 				level.getChunkSource().blockChanged(pos);
+				// Re-evaluate adjacent comparators reading this container's fill level — loadWithComponents
+				// replaces contents wholesale and bypasses the per-slot path that normally fires this, so
+				// without it a comparator keeps emitting its looted-era signal until some unrelated update.
+				if (DomainConfig.get().rewindComparatorUpdates) {
+					level.updateNeighbourForOutputSignal(pos, level.getBlockState(pos).getBlock());
+				}
 			}
 		}
 	}

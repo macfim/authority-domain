@@ -2,6 +2,8 @@ package com.authority.domain;
 
 import com.authority.domain.command.MatrixCommand;
 import com.authority.domain.config.DomainConfig;
+import com.authority.domain.enemyread.EnemyReadManager;
+import com.authority.domain.enemyread.EnemyReadStore;
 import com.authority.domain.journal.EntityReviveJournal;
 import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.persist.MatrixStore;
@@ -17,6 +19,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 
@@ -29,6 +33,12 @@ public class AuthorityDomain implements ModInitializer {
 
 	/** Holds every player's active Matrix. Static so the command and the death hook share it. */
 	public static final SnapshotManager SNAPSHOTS = new SnapshotManager();
+
+	/**
+	 * Tracks "Enemy Read" — per-mob-type knowledge that grows across loops and grants combat edges.
+	 * Static so the damage mixin, the combat events, the tick loop and the command all share it.
+	 */
+	public static final EnemyReadManager ENEMY_READ = new EnemyReadManager();
 
 	@Override
 	public void onInitialize() {
@@ -49,6 +59,14 @@ public class AuthorityDomain implements ModInitializer {
 				if (SNAPSHOTS.shouldLoop(player)) {
 					// Remember what killed us, to whisper it back on the next life.
 					SNAPSHOTS.rememberDeath(player, damageSource);
+					// Each death teaches: the foe that just killed you grants the biggest chunk of read,
+					// so the very loops that punish you are the ones that hand you the edge to win.
+					if (DomainConfig.get().enemyRead) {
+						Entity killer = damageSource.getEntity();
+						if (killer instanceof LivingEntity foe && !(killer instanceof Player)) {
+							ENEMY_READ.onDeathTo(player, foe);
+						}
+					}
 					player.setHealth(player.getMaxHealth());
 					SNAPSHOTS.markPendingLoop(player);
 					return false;
@@ -74,6 +92,33 @@ public class AuthorityDomain implements ModInitializer {
 			}
 		});
 
+		// Enemy Read — accrue knowledge of a foe whenever you trade blows with it. Independent of any
+		// Matrix (you keep what you learn), so it runs off the raw combat events, not the journals.
+		// Dealing damage to a foe (and the mastered interrupt/weak-point cues) + weathering a foe's blow.
+		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, damageSource, baseDamage, dealt, blocked) -> {
+			if (!DomainConfig.get().enemyRead) {
+				return;
+			}
+			Entity responsible = damageSource.getEntity();
+			if (entity instanceof ServerPlayer victim) {
+				// The player took a hit: credit read to the foe responsible (the shooter for projectiles).
+				if (responsible instanceof LivingEntity foe && !(responsible instanceof Player)) {
+					ENEMY_READ.onTookHit(victim, foe);
+				}
+			} else if (responsible instanceof ServerPlayer attacker && entity instanceof Mob foe) {
+				// The player struck a foe: credit read + fire the mastered strike edges (interrupt/cue).
+				ENEMY_READ.onDealtDamage(attacker, foe);
+			}
+		});
+
+		// Enemy Read — a foe that dies is finished, so drop the read tracked against it (any cause). Read
+		// is keyed to the individual's UUID, so this also keeps the map from accumulating dead foes.
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+			if (DomainConfig.get().enemyRead && entity instanceof Mob foe) {
+				ENEMY_READ.onMobDied(foe);
+			}
+		});
+
 		// While armed, tag every entity that comes into being (loot/XP dropped outside the cube, mobs
 		// that spawn outside it, projectiles, falling blocks) so the loop can remove exactly those —
 		// closing the dupes the cube snapshot can't reach. Restored cube entities are added later, so
@@ -94,6 +139,7 @@ public class AuthorityDomain implements ModInitializer {
 					} else {
 						SNAPSHOTS.tickBoundary(player);
 						SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
+						ENEMY_READ.tick(player); // telegraphs + threat priority; runs with or without a Matrix
 					}
 				} catch (Exception ex) {
 					// One player's loop/tick blowing up must never stall the server tick for everyone
@@ -102,18 +148,24 @@ public class AuthorityDomain implements ModInitializer {
 				}
 			}
 			SNAPSHOTS.tickPersistence(server);
+			ENEMY_READ.tickPersistence(server); // decay the fast read + periodic save
 		});
 
 		// Persistence: load any saved Matrix on world start, flush on stop so it survives relog.
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			MatrixStore store = server.overworld().getDataStorage().computeIfAbsent(MatrixStore.TYPE);
 			SNAPSHOTS.bindStore(store, server.registryAccess());
+			// Enemy Read lives in its own SavedData so it can never disturb the Matrix store's codec.
+			EnemyReadStore readStore = server.overworld().getDataStorage().computeIfAbsent(EnemyReadStore.TYPE);
+			ENEMY_READ.bind(readStore);
 		});
 		// On join (single-player), adopt an orphaned saved Matrix for the current player, so it
 		// survives a FULL game restart even if the player's UUID changed between launches.
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
 				SNAPSHOTS.onPlayerJoin(server, handler.player));
-		ServerLifecycleEvents.SERVER_STOPPING.register(server ->
-				SNAPSHOTS.flush(server.registryAccess()));
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+			SNAPSHOTS.flush(server.registryAccess());
+			ENEMY_READ.flush();
+		});
 	}
 }

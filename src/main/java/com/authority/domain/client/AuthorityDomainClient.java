@@ -20,6 +20,7 @@ public final class AuthorityDomainClient implements ClientModInitializer {
 	private KeyMapping setKey;
 	private KeyMapping clearKey;
 	private KeyMapping showKey;
+	private KeyMapping readKey;
 
 	@Override
 	public void onInitializeClient() {
@@ -29,6 +30,8 @@ public final class AuthorityDomainClient implements ClientModInitializer {
 				"key.authority_domain.clear", GLFW.GLFW_KEY_UNKNOWN, KeyMapping.Category.GAMEPLAY));
 		showKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.authority_domain.show", GLFW.GLFW_KEY_UNKNOWN, KeyMapping.Category.GAMEPLAY));
+		readKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.authority_domain.read", GLFW.GLFW_KEY_UNKNOWN, KeyMapping.Category.GAMEPLAY));
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			ClientPacketListener connection = client.getConnection();
@@ -43,6 +46,9 @@ public final class AuthorityDomainClient implements ClientModInitializer {
 			}
 			while (showKey.consumeClick()) {
 				connection.sendCommand("matrix show");
+			}
+			while (readKey.consumeClick()) {
+				connection.sendCommand("matrix read");
 			}
 		});
 

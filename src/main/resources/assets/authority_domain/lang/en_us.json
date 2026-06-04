@@ -2,6 +2,7 @@
 	"key.authority_domain.set": "Set Matrix",
 	"key.authority_domain.clear": "Clear Matrix",
 	"key.authority_domain.show": "Show Domain Boundary",
+	"key.authority_domain.read": "Read Nearby Foes",
 
 	"authority_domain.set.flavor": "§5Expand Territory — Matrix Redefinition.",
 	"authority_domain.set.plain": "§dMatrix set",
@@ -11,6 +12,7 @@
 	"authority_domain.no_matrix": "§cNo Matrix",
 	"authority_domain.radius": "§dRadius §f%s",
 	"authority_domain.loops": "§5Loop §f%1$s §8· §7Burden §f%2$s",
+	"authority_domain.read.tier_up": "§dRead↑ §f%1$s §7→ %2$s",
 
 	"authority_domain.preset.applied": "§dPreset §f%s",
 	"authority_domain.preset.unknown": "§cUnknown preset '%s' — easy/lore/hardcore",

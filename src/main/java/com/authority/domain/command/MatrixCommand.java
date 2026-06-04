@@ -14,8 +14,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Registers {@code /matrix set|clear|status|show|history|radius|preset|config}. The Matrix is set by
- * a spoken command (no item), matching Aldebaran's "say a word" activation.
+ * Registers {@code /matrix set|clear|status|show|history|diagnose|read|radius|preset|config}. The
+ * Matrix is set by a spoken command (no item), matching Aldebaran's "say a word" activation.
  */
 public final class MatrixCommand {
 	private MatrixCommand() {
@@ -57,6 +57,13 @@ public final class MatrixCommand {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					ctx.getSource().sendSuccess(
 							() -> Component.literal(AuthorityDomain.SNAPSHOTS.diagnose(player)),
+							false);
+					return 1;
+				}))
+				.then(Commands.literal("read").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					ctx.getSource().sendSuccess(
+							() -> Component.literal(AuthorityDomain.ENEMY_READ.report(player)),
 							false);
 					return 1;
 				}))
@@ -114,6 +121,9 @@ public final class MatrixCommand {
 				c.denserSpawns = false;
 				c.strongerMobs = false;
 				c.burdenRecoverPerMinute = 3.0;
+				// Learning is generous and lingers: knowledge fades slowly so a fight stays "solved" a while.
+				c.enemyRead = true;
+				c.enemyReadDecayPerMinute = 3.0;
 			}
 			case "lore" -> {
 				// The intended Re:Zero experience: burden accumulates over a long grind of returns —
@@ -129,6 +139,9 @@ public final class MatrixCommand {
 				c.strongerMobs = true;
 				c.mobStrength = 1;
 				c.boundaryWarnDistance = 8;
+				// The Authority learns the foe across loops — the intended "the loop makes me win" arc.
+				c.enemyRead = true;
+				c.enemyReadDecayPerMinute = 6.0;
 			}
 			case "hardcore" -> {
 				// Every death costs and the toll comes sooner — disorientation by ~15 loops, dread by ~25 —
@@ -144,6 +157,9 @@ public final class MatrixCommand {
 				c.strongerMobs = true;
 				c.mobStrength = 3;
 				c.boundaryWarnDistance = 4;
+				// Knowledge is still your lifeline, but it's harder-won and fades faster between fights.
+				c.enemyRead = true;
+				c.enemyReadDecayPerMinute = 9.0;
 			}
 			default -> {
 				src.sendFailure(Component.translatable("authority_domain.preset.unknown", name));
@@ -208,6 +224,22 @@ public final class MatrixCommand {
 				case "allowcreepers" -> c.denserSpawnsCreepers = parseBool(value);
 				case "strongermobs" -> c.strongerMobs = parseBool(value);
 				case "mobstrength" -> c.mobStrength = Math.max(0, Math.min(5, Integer.parseInt(value)));
+				case "enemyread" -> c.enemyRead = parseBool(value);
+				case "readgainhit" -> c.enemyReadGainHit = Math.max(0.0, Double.parseDouble(value));
+				case "readgainsurvive" -> c.enemyReadGainSurvive = Math.max(0.0, Double.parseDouble(value));
+				case "readgaindeath" -> c.enemyReadGainDeath = Math.max(0.0, Double.parseDouble(value));
+				case "readsoftcap" -> c.enemyReadSoftCap = Math.max(0.0, Double.parseDouble(value));
+				case "readdecay" -> c.enemyReadDecayPerMinute = Math.max(0.0, Double.parseDouble(value));
+				case "readobservedat" -> c.enemyReadObservedAt = Math.max(0.0, Double.parseDouble(value));
+				case "readstudiedat" -> c.enemyReadStudiedAt = Math.max(0.0, Double.parseDouble(value));
+				case "readmasteredat" -> c.enemyReadMasteredAt = Math.max(0.0, Double.parseDouble(value));
+				case "readdamagebonus" -> c.enemyReadDamageBonusMax = Math.max(0.0, Double.parseDouble(value));
+				case "readresist" -> c.enemyReadResistMax = Math.max(0.0, Math.min(0.95, Double.parseDouble(value)));
+				case "readweakpoint" -> c.enemyReadWeakPointBonus = Math.max(0.0, Double.parseDouble(value));
+				case "readinterrupt" -> c.enemyReadInterrupt = parseBool(value);
+				case "readtelegraph" -> c.enemyReadTelegraph = parseBool(value);
+				case "readthreatglow" -> c.enemyReadThreatGlow = parseBool(value);
+				case "readscanrange" -> c.enemyReadScanRange = Math.max(4, Math.min(128, Integer.parseInt(value)));
 				case "radius" -> {
 					c.defaultRadius = Math.max(8, Math.min(256, Integer.parseInt(value)));
 					AuthorityDomain.SNAPSHOTS.setRadius(c.defaultRadius);
@@ -257,7 +289,17 @@ public final class MatrixCommand {
 				+ " §7enchantSeed=§f" + c.rewindEnchantmentSeed + "\n"
 				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
 				+ " §7allowCreepers=§f" + c.denserSpawnsCreepers
-				+ " §7strongerMobs=§f" + c.strongerMobs + " §7mobStrength=§f" + c.mobStrength;
+				+ " §7strongerMobs=§f" + c.strongerMobs + " §7mobStrength=§f" + c.mobStrength + "\n"
+				+ "§7 enemyRead=§f" + c.enemyRead
+				+ " §7readGain(hit/survive/death)=§f" + c.enemyReadGainHit + "/" + c.enemyReadGainSurvive
+				+ "/" + c.enemyReadGainDeath
+				+ " §7readSoftCap=§f" + c.enemyReadSoftCap + " §7readDecay=§f" + c.enemyReadDecayPerMinute + "\n"
+				+ "§7 readTiers(observed/studied/mastered)=§f" + c.enemyReadObservedAt + "/" + c.enemyReadStudiedAt
+				+ "/" + c.enemyReadMasteredAt + "\n"
+				+ "§7 readDamageBonus=§f" + c.enemyReadDamageBonusMax + " §7readResist=§f" + c.enemyReadResistMax
+				+ " §7readWeakPoint=§f" + c.enemyReadWeakPointBonus + " §7readInterrupt=§f" + c.enemyReadInterrupt
+				+ " §7readTelegraph=§f" + c.enemyReadTelegraph + " §7readThreatGlow=§f" + c.enemyReadThreatGlow
+				+ " §7readScanRange=§f" + c.enemyReadScanRange;
 		src.sendSuccess(() -> Component.literal(msg), false);
 		return 1;
 	}

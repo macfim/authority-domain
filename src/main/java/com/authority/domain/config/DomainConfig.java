@@ -95,6 +95,45 @@ public final class DomainConfig {
 	/** Strength of that empowerment as a tier (1 = I … 5); 0 disables it. */
 	public int mobStrength = 1;
 
+	// --- Enemy Read: the loop hands you the edge to crack an unwinnable fight ---
+	/**
+	 * Master switch for "Enemy Read" — knowledge of an INDIVIDUAL foe (keyed by UUID) that grows as you
+	 * fight (and especially as you DIE to) that specific creature, climbing a tier ladder that unlocks
+	 * telegraphs, then damage/resistance, then weak-point bursts + interrupts. The faithful translation of
+	 * Aldebaran memorising his enemies — the edge applies only against that foe, and is dropped when it dies.
+	 */
+	public boolean enemyRead = true;
+	/** Read gained each time you strike a studied foe (small — striking is cheap study). */
+	public double enemyReadGainHit = 0.4;
+	/** Read gained each time you weather a blow from a foe ("you saw it coming"). */
+	public double enemyReadGainSurvive = 1.0;
+	/** Read gained when a foe kills you and the Domain loops you back — the biggest teacher (0 = off). */
+	public double enemyReadGainDeath = 5.0;
+	/** Diminishing-returns softness: gains shrink as current read approaches this (0 = no taper). */
+	public double enemyReadSoftCap = 16.0;
+	/** How fast a foe's read fades in real time (units/min) when you stop engaging that individual. */
+	public double enemyReadDecayPerMinute = 6.0;
+	/** Effective read at which a foe becomes Observed (attack telegraphs unlock). */
+	public double enemyReadObservedAt = 4.0;
+	/** Effective read at which a foe becomes Studied (damage bonus + resistance + threat priority). */
+	public double enemyReadStudiedAt = 12.0;
+	/** Effective read at which a foe becomes Mastered (weak-point bursts + interrupts). */
+	public double enemyReadMasteredAt = 28.0;
+	/** Max bonus damage you deal to a fully-read foe, as a fraction (0.0 = off; 1.0 = up to +100%). */
+	public double enemyReadDamageBonusMax = 1.0;
+	/** Max damage reduction you take from a fully-read foe, as a fraction (0.0 = off; capped at 0.95). */
+	public double enemyReadResistMax = 0.5;
+	/** Extra damage fraction when you strike a Mastered foe mid-windup (weak point; 0.0 = off). */
+	public double enemyReadWeakPointBonus = 1.0;
+	/** At Mastered, your hit interrupts a foe's attack (stops its drink/draw/use). */
+	public boolean enemyReadInterrupt = true;
+	/** Glow a read foe a beat before it attacks (the telegraph), from Observed up. */
+	public boolean enemyReadTelegraph = true;
+	/** In a mixed group, glow + mark the single most dangerous studied foe (the priority threat). */
+	public boolean enemyReadThreatGlow = true;
+	/** How far (blocks) to scan for foes to telegraph / read (also the /matrix read range). */
+	public int enemyReadScanRange = 24;
+
 	// --- The revive journal (creatures killed away from the cube still return on a loop) ---
 	/** Only revive creatures whose death YOU caused — keeps lure-and-kill, ignores passive mob farms. */
 	public boolean reviveOnlyPlayerKills = true;

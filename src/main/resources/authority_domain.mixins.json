@@ -5,6 +5,7 @@
 	"mixins": [
 		"FoodDataAccessor",
 		"LevelSetBlockMixin",
+		"LivingEntityDamageMixin",
 		"PlayerEnchantmentSeedAccessor"
 	],
 	"injectors": {

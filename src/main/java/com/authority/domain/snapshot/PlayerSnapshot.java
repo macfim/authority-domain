@@ -15,6 +15,7 @@ import com.authority.domain.mixin.PlayerEnchantmentSeedAccessor;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -346,6 +347,11 @@ public final class PlayerSnapshot {
 		// 26.1 it does NOT resend experience, so the XP packet is sent explicitly.
 		player.containerMenu.broadcastFullState();
 		player.connection.send(new ClientboundSetExperiencePacket(xpProgress, xpTotal, xpLevel));
+		// The held hotbar slot is client-authoritative: setSelectedSlot above moved inv.selected on the
+		// SERVER, but the client still highlights — and places/uses from — whatever slot it held when the
+		// loop fired (the death is vetoed, so no respawn packet resyncs it). Without this the HUD shows one
+		// slot while a placed block comes from another until the player scrolls. Force the client to match.
+		player.connection.send(new ClientboundSetHeldSlotPacket(selectedSlot));
 		player.resetSentInfo();
 	}
 

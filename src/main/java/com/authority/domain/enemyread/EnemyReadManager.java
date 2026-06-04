@@ -40,9 +40,12 @@ import net.minecraft.world.phys.AABB;
  *
  * <p>This works because the rewind restores entities <b>with their original UUIDs</b> (see
  * {@code EntitySnapshot} / {@code EntityReviveJournal}), so "mob A that killed me ten times" is the same
- * UUID every loop and the read accumulates against it. When that foe finally DIES, its read is dropped
- * ("you've finished it; if a later loop revives it, you re-learn"). Read also DECAYS in real time, so a
- * foe you disengage from fades back to unknown — there is no permanent power, ever.
+ * UUID every loop and the read accumulates against it. Crucially, read is NOT dropped when a foe dies:
+ * a death you then undo by looping revives that foe with the same UUID, so its read must survive the
+ * rewind — the creature that keeps killing you should get harder to face, never reset. A foe killed for
+ * good is harmless (its UUID never returns, so the stale entry is never consulted) and simply fades out
+ * via decay. Read DECAYS in real time, so a foe you disengage from fades back to unknown — there is no
+ * permanent power, ever.
  *
  * <p>Each {@link ReadTier} unlocks a different edge, so a MIXED fight (ranged skeleton + bruiser zombie
  * + swarm baby + debuffer witch) is a layered puzzle you peel open one creature at a time. Gains taper
@@ -54,7 +57,10 @@ import net.minecraft.world.phys.AABB;
  */
 public final class EnemyReadManager {
 
-	/** Read per individual foe, keyed by entity UUID; decays over time and is dropped when the foe dies. */
+	/** Most foes tracked at once — a generous backstop so the map stays bounded even if decay is off. */
+	private static final int MAX_TRACKED_FOES = 512;
+
+	/** Read per individual foe, keyed by entity UUID; decays over time (a killed foe's entry just fades). */
 	private final Map<String, Double> read = new HashMap<>();
 
 	/** Disk store, bound on server start; null until then. Server-thread access only. */
@@ -141,11 +147,6 @@ public final class EnemyReadManager {
 		award(player, mob, cfg.enemyReadGainDeath);
 	}
 
-	/** This foe is gone — drop its read. You've finished it; if a later loop revives it, you re-learn. */
-	public void onMobDied(LivingEntity mob) {
-		read.remove(readKey(mob));
-	}
-
 	/**
 	 * Add read to a single foe, with diminishing returns (the gain shrinks the better you already know
 	 * it) and a tier-up whisper when a threshold is crossed.
@@ -164,6 +165,12 @@ public final class EnemyReadManager {
 		double softCap = cfg.enemyReadSoftCap;
 		double gain = softCap > 0.0 ? base * (softCap / (softCap + cur)) : base;
 		double now = cur + gain;
+		// Backstop: dead foes' entries normally fade via decay, but if decay is disabled they'd accrue
+		// forever as you meet new creatures. Before tracking a NEW foe at the cap, evict the faintest one
+		// (least-engaged) — never a foe you've actually invested deaths in.
+		if (!read.containsKey(key) && read.size() >= MAX_TRACKED_FOES) {
+			evictFaintest();
+		}
 		read.put(key, now);
 
 		ReadTier after = ReadTier.of(now, scale);
@@ -382,6 +389,21 @@ public final class EnemyReadManager {
 	/** Effective read for one foe (by its UUID key). */
 	public double effectiveRead(String key) {
 		return read.getOrDefault(key, 0.0);
+	}
+
+	/** Drop the single least-known foe — the backstop when the tracking map is full (see {@link #award}). */
+	private void evictFaintest() {
+		String faintest = null;
+		double min = Double.MAX_VALUE;
+		for (Map.Entry<String, Double> e : read.entrySet()) {
+			if (e.getValue() < min) {
+				min = e.getValue();
+				faintest = e.getKey();
+			}
+		}
+		if (faintest != null) {
+			read.remove(faintest);
+		}
 	}
 
 	/** Stable per-INDIVIDUAL key: the entity's UUID, so read never spills onto other mobs of its kind. */

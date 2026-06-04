@@ -111,13 +111,11 @@ public class AuthorityDomain implements ModInitializer {
 			}
 		});
 
-		// Enemy Read — a foe that dies is finished, so drop the read tracked against it (any cause). Read
-		// is keyed to the individual's UUID, so this also keeps the map from accumulating dead foes.
-		ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
-			if (DomainConfig.get().enemyRead && entity instanceof Mob foe) {
-				ENEMY_READ.onMobDied(foe);
-			}
-		});
+		// NB: we deliberately do NOT drop a foe's read when it dies. Inside the Domain a death you then
+		// undo by looping revives that foe with the SAME UUID, and its hard-won read must survive the
+		// rewind (the creature that keeps killing you should get HARDER to face, never reset). A foe
+		// killed for good is harmless — its UUID never returns, so the stale entry is never consulted and
+		// simply fades out via decay (with a size cap in EnemyReadManager as a backstop if decay is off).
 
 		// While armed, tag every entity that comes into being (loot/XP dropped outside the cube, mobs
 		// that spawn outside it, projectiles, falling blocks) so the loop can remove exactly those —

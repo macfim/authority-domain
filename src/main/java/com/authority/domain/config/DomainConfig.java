@@ -154,6 +154,15 @@ public final class DomainConfig {
 	public boolean pacifyHuntersOnLoop = true;
 	/** How far beyond the Domain edge to also pacify hunters, so a border straggler is caught. */
 	public int pacifyHuntersMargin = 32;
+	/**
+	 * Keep pacifyHunters from touching foes the loop already restored to their exact set-time state — the
+	 * cube snapshot's mobs and the revive journal's resurrected kills. A neutral mob (iron golem, wolf,
+	 * zombified piglin) rebuilt from set-time NBT re-locks onto its angry-at target <em>during load</em>,
+	 * so without this it would be pacified the instant after restore and forget the fight you anchored on.
+	 * On (default) = a foe you set the Matrix against keeps hunting you on every loop, at its set-time
+	 * anger and health. Off = old behaviour (pacify everything in range, clearing restored anger too).
+	 */
+	public boolean pacifySparesRestoredFoes = true;
 
 	// --- Completeness: more of "you" and the world that the loop now rewinds ---
 	/** Clear item-use cooldowns (ender pearl / chorus / shield / goat horn) on a loop. */

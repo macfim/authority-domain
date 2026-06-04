@@ -206,13 +206,23 @@ public final class EntitySnapshot {
 	 * cube snapshot (never captured) nor in the revive journal (it's alive, not dead). Without this its
 	 * mind survives the loop and it keeps chasing a death that no longer happened.
 	 *
-	 * <p>Mobs recreated from the cube snapshot are already calm (rebuilt from set-time NBT); running
-	 * over the cube too is harmless belt-and-suspenders.
+	 * <p>{@code spared} holds every UUID the loop already restored to its exact set-time state — the
+	 * cube snapshot's entities and the revive journal's resurrected kills. Those are NOT pacified: a
+	 * neutral mob (iron golem, wolf, zombified piglin) rebuilt from set-time NBT re-locks onto its
+	 * angry-at target <em>during load</em> ({@code NeutralMob.readPersistentAngerSaveData} resolves
+	 * {@code AngryAt} and calls {@code setTarget} immediately), so by the time this runs it already
+	 * shows {@code getTarget() == player}. Pacifying it would erase the very hostility we just faithfully
+	 * restored — the foe you anchored mid-fight would forget you on every loop. The cube snapshot owns
+	 * those mobs' minds (at their set-time anger AND set-time health); pacify only resets the un-anchored
+	 * straggler that no layer restored.
 	 */
-	public static void pacifyHunters(ServerLevel level, AABB region, ServerPlayer player) {
+	public static void pacifyHunters(ServerLevel level, AABB region, ServerPlayer player, Set<UUID> spared) {
 		for (Mob mob : level.getEntitiesOfClass(Mob.class, region, Mob::isAlive)) {
 			if (mob.getTarget() != player) {
 				continue; // only the foes actually locked onto you — leave ambient mobs alone
+			}
+			if (spared.contains(mob.getUUID())) {
+				continue; // restored to its exact set-time state (cube snapshot / revive journal) — keep its anger
 			}
 			mob.setTarget(null);
 			mob.setAggressive(false);

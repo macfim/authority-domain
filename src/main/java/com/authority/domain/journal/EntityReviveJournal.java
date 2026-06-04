@@ -1,8 +1,10 @@
 package com.authority.domain.journal;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
@@ -139,11 +141,19 @@ public final class EntityReviveJournal {
 		}
 	}
 
-	/** Re-create every recorded dead creature that isn't already back (the cube may have restored some). */
-	public static void reviveAll(MinecraftServer server) {
+	/**
+	 * Re-create every recorded dead creature that isn't already back (the cube may have restored some).
+	 *
+	 * @return every UUID this journal is responsible for restoring to set-time state (each entry's whole
+	 *         stack). A revived neutral mob re-locks onto its angry-at target during load, so the loop's
+	 *         {@code pacifyHunters} pass must spare these — otherwise a foe you angered, killed, and looped
+	 *         back would forget you. Empty when nothing was journaled.
+	 */
+	public static Set<UUID> reviveAll(MinecraftServer server) {
 		if (DEAD.isEmpty()) {
-			return;
+			return Set.of();
 		}
+		Set<UUID> handled = new HashSet<>();
 		for (Map.Entry<UUID, Dead> e : DEAD.entrySet()) {
 			Dead dead = e.getValue();
 			ServerLevel level = server.getLevel(dead.dim());
@@ -151,7 +161,10 @@ public final class EntityReviveJournal {
 				continue;
 			}
 			if (level.getEntityInAnyDimension(e.getKey()) != null) {
-				continue; // root already alive again (e.g. restored by the cube snapshot)
+				// Root already alive again (e.g. restored by the cube snapshot): it IS a faithfully
+				// restored set-time foe, so mark it handled — the loop's pacify pass must spare it too.
+				handled.addAll(dead.stackUuids());
+				continue;
 			}
 			// Clear any lingering member of this stack (a surviving passenger whose root died) so the
 			// duplicate-UUID guard in tryAddFreshEntityWithPassengers doesn't silently drop the whole stack.
@@ -173,7 +186,11 @@ public final class EntityReviveJournal {
 									living.setHealth(living.getMaxHealth());
 								}
 							}
-							if (!level.tryAddFreshEntityWithPassengers(created)) {
+							if (level.tryAddFreshEntityWithPassengers(created)) {
+								// Only now is this stack actually back in the world — mark it handled so the
+								// loop's pacify pass spares its (load-restored) anger. A failed add adds nothing.
+								handled.addAll(dead.stackUuids());
+							} else {
 								created.discard();
 							}
 						});
@@ -183,5 +200,6 @@ public final class EntityReviveJournal {
 		}
 		DEAD.clear();
 		warnedCap = false;
+		return handled;
 	}
 }

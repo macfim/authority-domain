@@ -2,6 +2,7 @@ package com.authority.domain.snapshot;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -423,9 +424,10 @@ public final class SnapshotManager {
 		// Revive journaled kills regardless of rewindEntities — like the spawn sweep above, it's the safety
 		// net for kills the cube snapshot MISSES (lured far away / another dimension), independent of cube
 		// position rewind. Runs AFTER the cube restore so its dedup against restored mobs still holds.
+		Set<UUID> revivedUuids = Set.of();
 		if (server != null) {
 			try {
-				EntityReviveJournal.reviveAll(server);
+				revivedUuids = EntityReviveJournal.reviveAll(server);
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity revive failed; continuing the loop.", ex);
 			}
@@ -439,7 +441,18 @@ public final class SnapshotManager {
 			try {
 				AABB region = domainCube(BlockPos.containing(snap.x, snap.y, snap.z), snap.radius)
 						.inflate(Math.max(0, cfg.pacifyHuntersMargin));
-				EntitySnapshot.pacifyHunters(anchorLevel, region, player);
+				// Spare every foe the loop already restored to its exact set-time state — the cube
+				// snapshot's mobs and the revive journal's resurrected kills. A neutral mob (golem,
+				// wolf, piglin) re-locks onto its angry-at target during NBT load, so without this it
+				// would be pacified the instant after we restore it, forgetting the fight you anchored on.
+				Set<UUID> spared = new HashSet<>();
+				if (cfg.pacifySparesRestoredFoes) {
+					if (cfg.rewindEntities && m.entities != null) {
+						spared.addAll(m.entities.savedUuids());
+					}
+					spared.addAll(revivedUuids);
+				}
+				EntitySnapshot.pacifyHunters(anchorLevel, region, player, spared);
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Pacifying hunters failed; continuing the loop.", ex);
 			}

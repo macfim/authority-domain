@@ -439,11 +439,11 @@ public final class EnemyReadManager {
 			}
 		}
 		if (engaged.isEmpty()) {
-			return "§dEnemy Read§7: no foes you've studied nearby.";
+			return "§dEnemy Read§7: no foes you've read nearby.";
 		}
 		engaged.sort(Comparator.comparingDouble((Mob m) -> effectiveRead(readKey(m))).reversed());
 
-		StringBuilder sb = new StringBuilder("§dEnemy Read §7(foes you've studied nearby):");
+		StringBuilder sb = new StringBuilder("§dEnemy Read §7(foes you've read nearby, with tier):");
 		for (Mob m : engaged) {
 			double r = effectiveRead(readKey(m));
 			ReadTier tier = ReadTier.of(r, difficultyScale(m));

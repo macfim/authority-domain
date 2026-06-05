@@ -3,7 +3,6 @@ package com.authority.domain.snapshot;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -19,6 +18,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityProcessor;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
@@ -118,6 +118,11 @@ public final class EntitySnapshot {
 
 				List<UUID> stackUuids = new ArrayList<>();
 				for (Entity member : root.getSelfAndPassengers().toList()) {
+					if (member instanceof Player) {
+						continue; // a player riding a captured mount — never track the player's UUID (it would
+						          // leak into the pacify 'spared' / replace sets); the player is rewound + re-mounted
+						          // by PlayerSnapshot, and loadEntityRecursive drops the un-creatable player passenger.
+					}
 					stackUuids.add(member.getUUID());
 				}
 				allSavedUuids.addAll(stackUuids);
@@ -148,14 +153,19 @@ public final class EntitySnapshot {
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			for (SavedEntity entry : saved) {
 				ValueInput in = TagValueInput.create(reporter, provider, entry.tag);
-				Optional<Entity> created = EntityType.create(in, level, EntitySpawnReason.LOAD);
-				if (created.isEmpty()) {
+				// loadEntityRecursive (NOT EntityType.create) rebuilds the WHOLE stack: it reads the nested
+				// "Passengers" list and re-attaches every rider. The 3-arg create(ValueInput,…) only builds the
+				// root and silently drops all passengers, so a horse/boat/minecart with riders — or any stacked
+				// mount — came back rider-less. NOP processor = build-and-link only; we add via
+				// tryAddFreshEntityWithPassengers below. A no-passenger entity is unaffected (same as before).
+				Entity created = EntityType.loadEntityRecursive(in, level, EntitySpawnReason.LOAD, EntityProcessor.NOP);
+				if (created == null) {
 					AuthorityDomain.LOGGER.warn(
 							"[Authority: Domain] Could not recreate a saved entity stack {}; leaving the live one in place.",
 							entry.stackUuids);
 					continue;
 				}
-				recreated.add(created.get());
+				recreated.add(created);
 				willReplace.addAll(entry.stackUuids);
 			}
 		}

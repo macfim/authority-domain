@@ -118,7 +118,9 @@ public final class DomainConfig {
 	 * Master switch for "Enemy Read" — knowledge of an INDIVIDUAL foe (keyed by UUID) that grows as you
 	 * fight (and especially as you DIE to) that specific creature, climbing a tier ladder that unlocks
 	 * telegraphs, then damage/resistance, then weak-point bursts + interrupts. The faithful translation of
-	 * Aldebaran memorising his enemies — the edge applies only against that foe, and is dropped when it dies.
+	 * Aldebaran memorising his enemies — the edge applies only against that foe and SURVIVES its death (a
+	 * death you then undo by looping revives that same foe with its read intact); it fades only by real-time
+	 * decay once you stop engaging it.
 	 */
 	public boolean enemyRead = true;
 	/** Read gained each time you strike a studied foe (small — striking is cheap study). */

@@ -20,6 +20,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.server.MinecraftServer;
@@ -130,8 +131,13 @@ public final class SnapshotManager {
 		}
 
 		// Begin journaling block changes (every dimension), entity deaths, and entity spawns until the
-		// loop or clear.
-		BlockJournal.arm();
+		// loop or clear. The block journal is armed only when rewindBlocks is on — otherwise it would record
+		// (and could hit its cap / collapse the Matrix) with nothing ever consuming it.
+		if (cfg.rewindBlocks) {
+			BlockJournal.arm();
+		} else {
+			BlockJournal.disarm();
+		}
 		EntityReviveJournal.arm();
 		SpawnJournal.arm(m.armId);
 		// Durably mark every entity that already exists as PRE-DATING this Matrix, so a chunk reload of a
@@ -519,6 +525,10 @@ public final class SnapshotManager {
 		applyRewindToll(player, load);
 		if (cfg.xpTollLevels > 0) {
 			player.giveExperienceLevels(-cfg.xpTollLevels);
+			// PlayerSnapshot.restore already sent the (pre-toll) XP packet and giveExperienceLevels sends
+			// none of its own, so push the post-toll values or the client's XP bar shows the wrong level.
+			player.connection.send(new ClientboundSetExperiencePacket(
+					player.experienceProgress, player.totalExperience, player.experienceLevel));
 		}
 		DomainRenderer.loopCue(player, load);
 		recordHistory(m, anchorLevel, load, cfg);
@@ -762,6 +772,13 @@ public final class SnapshotManager {
 		}
 		for (MatrixStore.MatrixData md : saved) {
 			UUID id = md.owner();
+			// A burden-only row (empty player tag) carries residual mental burden for a player who has NO
+			// Matrix — the weight outlives a /matrix clear (and a leash/dimension/journal collapse) per the
+			// documented invariant. Restore just the burden; there is no anchor to build a Matrix from.
+			if (md.player().isEmpty()) {
+				burden.put(id, Double.isFinite(md.burden()) ? md.burden() : 0.0);
+				continue;
+			}
 			if (md.schemaVersion() > MatrixStore.CURRENT_SCHEMA) {
 				AuthorityDomain.LOGGER.warn(
 						"[Authority: Domain] Matrix {} was saved by a newer version (schema {} > {}); loading it best-effort.",
@@ -870,13 +887,29 @@ public final class SnapshotManager {
 					m.pendingLoop,
 					MatrixStore.CURRENT_SCHEMA));
 		}
+		// Persist residual burden for players who currently have NO Matrix (cleared / strayed / collapsed) so
+		// the accumulated mental weight survives a relog as the docs promise — written as a burden-only row
+		// (empty player tag) that bindStore restores as burden without building a Matrix. Only positive
+		// burdens reach here (decayBurden drops zeroed entries).
+		for (Map.Entry<UUID, Double> e : burden.entrySet()) {
+			UUID id = e.getKey();
+			Double load = e.getValue();
+			if (matrices.containsKey(id) || load == null || load <= 0.0) {
+				continue; // matrix'd players are already written above; nothing to persist for zeroed burden
+			}
+			list.add(new MatrixStore.MatrixData(id, new CompoundTag(), new CompoundTag(), new CompoundTag(),
+					new CompoundTag(), 0, new CompoundTag(), load, new CompoundTag(), 0L, false,
+					MatrixStore.CURRENT_SCHEMA));
+		}
 		store.set(list);
 	}
 
 	/** Periodic flush (~every 30s while a Matrix is active) for crash/quit safety, plus burden decay. */
 	public void tickPersistence(MinecraftServer server) {
 		decayBurden();
-		if (store == null || matrices.isEmpty()) {
+		// Flush while a Matrix OR residual burden exists, so a cleared player's decaying burden is kept
+		// fresh on disk (not frozen at its clear-time value, which would resurrect decayed burden on relog).
+		if (store == null || (matrices.isEmpty() && burden.isEmpty())) {
 			return;
 		}
 		if (++flushTicks >= 600) {

@@ -245,11 +245,24 @@ public final class PlayerSnapshot {
 		player.totalExperience = xpTotal;
 		player.experienceProgress = xpProgress;
 
+		// Clear any item carried on the cursor of an open container BEFORE overwriting the inventory. A
+		// chest/barrel screen does NOT pause single-player, so you can die with a stack on the cursor; the
+		// later closeContainer() (in resetTransientState) would otherwise stuff that stack back into the
+		// rewound inventory — duping it, since the source container's contents are restored separately.
+		// The carried copy must simply vanish on the rewind.
+		player.containerMenu.setCarried(ItemStack.EMPTY);
+		player.inventoryMenu.setCarried(ItemStack.EMPTY);
+
 		// Inventory container slots (hotbar, main, off-hand).
 		Inventory inv = player.getInventory();
 		int slots = Math.min(inventory.size(), inv.getContainerSize());
 		for (int i = 0; i < slots; i++) {
 			inv.setItem(i, inventory.get(i).copy());
+		}
+		// Clear any trailing live slots the (possibly shorter) snapshot didn't cover, so an inventory that
+		// grew since the Matrix was set doesn't keep post-anchor items in the extra slots after a loop.
+		for (int i = slots; i < inv.getContainerSize(); i++) {
+			inv.setItem(i, ItemStack.EMPTY);
 		}
 		inv.setSelectedSlot(selectedSlot); // loop back holding the same item
 

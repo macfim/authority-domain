@@ -16,6 +16,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityProcessor;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -132,6 +133,13 @@ public final class EntityReviveJournal {
 		// mutating the live vehicle; it revives standalone where it fell.
 		boolean rootGone = root.isRemoved() || (root instanceof LivingEntity rootLiving && !rootLiving.isAlive());
 		Entity recordEntity = (entity.isPassenger() && root != entity && !rootGone) ? entity : root;
+		// The entity we'd actually record (often the root vehicle, not the dying passenger) must itself not
+		// be spawned-since: reviving a root that came into being after the anchor would resurrect a stack
+		// that never existed at the checkpoint. The dying-entity guard above doesn't cover a pre-existing
+		// rider dying on a spawned-this-arm vehicle.
+		if (SpawnJournal.isSpawnedThisArm(recordEntity)) {
+			return;
+		}
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, serverLevel.registryAccess());
@@ -178,24 +186,26 @@ public final class EntityReviveJournal {
 			}
 			try (ProblemReporter.ScopedCollector reporter =
 					new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
-				EntityType.create(
+				// loadEntityRecursive (NOT EntityType.create) so a revived VEHICLE comes back with its riders:
+				// create(ValueInput,…) drops the nested Passengers, leaving a mount rider-less on revival.
+				Entity created = EntityType.loadEntityRecursive(
 						TagValueInput.create(reporter, level.registryAccess(), dead.nbt()),
-						level, EntitySpawnReason.LOAD)
-						.ifPresent(created -> {
-							// Heal the WHOLE stack (root and any riders) to full set-time health, not just the root.
-							for (Entity member : created.getSelfAndPassengers().toList()) {
-								if (member instanceof LivingEntity living) {
-									living.setHealth(living.getMaxHealth());
-								}
-							}
-							if (level.tryAddFreshEntityWithPassengers(created)) {
-								// Only now is this stack actually back in the world — mark it handled so the
-								// loop's pacify pass spares its (load-restored) anger. A failed add adds nothing.
-								handled.addAll(dead.stackUuids());
-							} else {
-								created.discard();
-							}
-						});
+						level, EntitySpawnReason.LOAD, EntityProcessor.NOP);
+				if (created != null) {
+					// Heal the WHOLE stack (root and any riders) to full set-time health, not just the root.
+					for (Entity member : created.getSelfAndPassengers().toList()) {
+						if (member instanceof LivingEntity living) {
+							living.setHealth(living.getMaxHealth());
+						}
+					}
+					if (level.tryAddFreshEntityWithPassengers(created)) {
+						// Only now is this stack actually back in the world — mark it handled so the
+						// loop's pacify pass spares its (load-restored) anger. A failed add adds nothing.
+						handled.addAll(dead.stackUuids());
+					} else {
+						created.discard();
+					}
+				}
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.warn("[Authority: Domain] Failed to revive a journaled entity.", ex);
 			}

@@ -1,8 +1,10 @@
 package com.authority.domain.snapshot;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import com.authority.domain.AuthorityDomain;
@@ -21,33 +23,60 @@ import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.level.storage.ValueInput;
 
 /**
- * The advancements the player had already earned when the Matrix was set. On a loop, any advancement
- * earned SINCE then is revoked — so the redo rewinds the achievements you popped too, not just blocks
- * and mobs. The ones you already had are left untouched.
+ * The advancement progress the player had when the Matrix was set. On a loop, only progress earned SINCE
+ * then is rewound; what you already had is left untouched.
+ *
+ * <p>Captured PER CRITERION, not per whole advancement: a multi-criterion advancement (Adventuring Time,
+ * A Balanced Diet, Monsters Hunted, …) whose LAST criterion is completed during the armed window must
+ * lose only that one criterion on a loop, never the dozens you'd already banked at the anchor. Restore
+ * revokes exactly the criteria that are complete now but were not at set-time.
+ *
+ * <p>Recipe-unlock "advancements" ({@code recipes/...}) are deliberately excluded from both capture and
+ * restore — rewinding them would silently RE-LOCK crafting recipes the player has discovered, which is a
+ * UI regression, not a meaningful achievement to undo.
  */
 public final class AdvancementSnapshot {
-	private final Set<String> earned; // advancement ids that were done at set-time
+	/** advancement id -> the criteria already complete at set-time (recipe advancements excluded). */
+	private final Map<String, Set<String>> completedCriteria;
+	/**
+	 * Back-compat: advancement ids that an OLD save recorded (per-whole-advancement "earned" list, before
+	 * the per-criterion format). These were fully done at the old anchor, so they are skipped entirely on
+	 * restore — never converted to a partial revoke that could wipe a pre-existing advancement on upgrade.
+	 */
+	private final Set<String> legacyEarned;
 
-	private AdvancementSnapshot(Set<String> earned) {
-		this.earned = earned;
+	private AdvancementSnapshot(Map<String, Set<String>> completedCriteria, Set<String> legacyEarned) {
+		this.completedCriteria = completedCriteria;
+		this.legacyEarned = legacyEarned;
 	}
 
-	/** Record which advancements are already complete right now. */
+	/** Recipe-unlock advancement (its loss would re-lock a crafting recipe, not undo an achievement). */
+	private static boolean isRecipe(AdvancementHolder h) {
+		return h.id().getPath().startsWith("recipes/");
+	}
+
+	/** Record which criteria of each (non-recipe) advancement are already complete right now. */
 	public static AdvancementSnapshot capture(ServerPlayer player) {
-		Set<String> earned = new HashSet<>();
+		Map<String, Set<String>> completed = new HashMap<>();
 		MinecraftServer server = player.level().getServer();
 		if (server != null) {
 			PlayerAdvancements adv = player.getAdvancements();
 			for (AdvancementHolder h : server.getAdvancements().getAllAdvancements()) {
-				if (adv.getOrStartProgress(h).isDone()) {
-					earned.add(h.id().toString());
+				if (isRecipe(h)) {
+					continue;
+				}
+				AdvancementProgress progress = adv.getOrStartProgress(h);
+				Set<String> done = new HashSet<>();
+				progress.getCompletedCriteria().forEach(done::add);
+				if (!done.isEmpty()) {
+					completed.put(h.id().toString(), done);
 				}
 			}
 		}
-		return new AdvancementSnapshot(earned);
+		return new AdvancementSnapshot(completed, Set.of());
 	}
 
-	/** Revoke every advancement the player completed since the Matrix was set. */
+	/** Revoke only the criteria the player completed since the Matrix was set. */
 	public void restore(ServerPlayer player) {
 		MinecraftServer server = player.level().getServer();
 		if (server == null) {
@@ -55,27 +84,38 @@ public final class AdvancementSnapshot {
 		}
 		PlayerAdvancements adv = player.getAdvancements();
 		for (AdvancementHolder h : server.getAdvancements().getAllAdvancements()) {
-			if (earned.contains(h.id().toString())) {
-				continue; // had it when the Matrix was set — keep it
+			if (isRecipe(h)) {
+				continue; // never re-lock a discovered recipe
+			}
+			String id = h.id().toString();
+			if (legacyEarned.contains(id)) {
+				continue; // old-format save: this was fully earned at the anchor — keep it whole
 			}
 			AdvancementProgress progress = adv.getOrStartProgress(h);
-			if (!progress.isDone()) {
-				continue; // not earned during this loop
-			}
-			// Revoke every completed criterion so the advancement un-pops.
-			List<String> done = new ArrayList<>();
-			progress.getCompletedCriteria().forEach(done::add);
-			for (String criterion : done) {
-				adv.revoke(h, criterion);
+			Set<String> atCapture = completedCriteria.getOrDefault(id, Set.of());
+			// Snapshot the now-complete criteria first; revoke() mutates the progress as we go.
+			List<String> nowDone = new ArrayList<>();
+			progress.getCompletedCriteria().forEach(nowDone::add);
+			for (String criterion : nowDone) {
+				if (!atCapture.contains(criterion)) {
+					adv.revoke(h, criterion); // completed during the armed window — undo just this criterion
+				}
 			}
 		}
 	}
+
+	// ---- persistence ----------------------------------------------------------------------
+
+	private static final Codec<Map<String, List<String>>> COMPLETED_CODEC =
+			Codec.unboundedMap(Codec.STRING, Codec.STRING.listOf());
 
 	public CompoundTag toTag(HolderLookup.Provider provider) {
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			TagValueOutput out = TagValueOutput.createWithContext(reporter, provider);
-			out.store("earned", Codec.STRING.listOf(), new ArrayList<>(earned));
+			Map<String, List<String>> asLists = new HashMap<>();
+			completedCriteria.forEach((k, v) -> asLists.put(k, new ArrayList<>(v)));
+			out.store("completed", COMPLETED_CODEC, asLists);
 			return out.buildResult();
 		}
 	}
@@ -84,8 +124,13 @@ public final class AdvancementSnapshot {
 		try (ProblemReporter.ScopedCollector reporter =
 				new ProblemReporter.ScopedCollector(AuthorityDomain.LOGGER)) {
 			ValueInput in = TagValueInput.create(reporter, provider, tag);
-			return new AdvancementSnapshot(
-					new HashSet<>(in.read("earned", Codec.STRING.listOf()).orElse(List.of())));
+			Map<String, Set<String>> completed = new HashMap<>();
+			in.read("completed", COMPLETED_CODEC).orElse(Map.of())
+					.forEach((k, v) -> completed.put(k, new HashSet<>(v)));
+			// Back-compat: an OLD save wrote a flat "earned" list of whole-advancement ids. Carry it as the
+			// legacy set so those advancements are preserved (not partially revoked) on the next loop.
+			Set<String> legacy = new HashSet<>(in.read("earned", Codec.STRING.listOf()).orElse(List.of()));
+			return new AdvancementSnapshot(completed, legacy);
 		}
 	}
 }

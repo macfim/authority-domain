@@ -210,14 +210,16 @@ public final class BlockJournal {
 			}
 		} finally {
 			restoring = false;
+			// Clear the log in the finally so a dimension restore that throws can't leave a stale journal
+			// that re-reverts on the next loop (or keeps counting toward the cap). We loop again from the
+			// same checkpoint, so the journal is cleared but the Matrix stays armed for the next death.
+			if (warnedCap) {
+				lastRewindPartial = true; // this rewind only reverted up to the cap — keep warning the player
+			}
+			JOURNALS.clear();
+			warnedCap = false;
+			dirty = true;
 		}
-		// Loop again from the same checkpoint: clear the log but stay armed for the next death.
-		if (warnedCap) {
-			lastRewindPartial = true; // this rewind only reverted up to the cap — keep warning the player
-		}
-		JOURNALS.clear();
-		warnedCap = false;
-		dirty = true;
 	}
 
 	/** Restore one dimension's journal: block states first, then block-entity contents. */

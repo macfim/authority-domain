@@ -35,8 +35,9 @@ public class AuthorityDomain implements ModInitializer {
 	public static final SnapshotManager SNAPSHOTS = new SnapshotManager();
 
 	/**
-	 * Tracks "Enemy Read" — per-mob-type knowledge that grows across loops and grants combat edges.
-	 * Static so the damage mixin, the combat events, the tick loop and the command all share it.
+	 * Tracks "Enemy Read" — per-individual-foe knowledge (keyed by entity UUID, not mob type) that grows
+	 * across loops and grants combat edges against that specific creature. Static so the damage mixin, the
+	 * combat events, the tick loop and the command all share it.
 	 */
 	public static final EnemyReadManager ENEMY_READ = new EnemyReadManager();
 
@@ -130,14 +131,19 @@ public class AuthorityDomain implements ModInitializer {
 		// End of tick — after every explosion/event has finished and been journaled: run any
 		// scheduled loop restore; otherwise enforce the Domain leash and keep the world dense.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			// Single-player only by design (the /matrix command is gated the same way). On an opened-to-LAN
+			// world don't run the always-on world-difficulty / Enemy-Read work for connected guests.
+			boolean published = server.isPublished();
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 				try {
 					if (SNAPSHOTS.consumePendingLoop(player)) {
 						SNAPSHOTS.restore(player);
 					} else {
 						SNAPSHOTS.tickBoundary(player);
-						SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
-						ENEMY_READ.tick(player); // telegraphs + threat priority; runs with or without a Matrix
+						if (!published) {
+							SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
+							ENEMY_READ.tick(player); // telegraphs + threat priority; runs with or without a Matrix
+						}
 					}
 				} catch (Exception ex) {
 					// One player's loop/tick blowing up must never stall the server tick for everyone

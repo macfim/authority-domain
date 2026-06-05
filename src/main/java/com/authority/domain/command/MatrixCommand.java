@@ -208,10 +208,10 @@ public final class MatrixCommand {
 		try {
 			switch (key.toLowerCase(Locale.ROOT)) {
 				case "toll" -> c.rewindToll = parseBool(value);
-				case "nauseaafter" -> c.tollNauseaAfterLoops = Integer.parseInt(value);
-				case "darknessafter" -> c.tollDarknessAfterLoops = Integer.parseInt(value);
+				case "nauseaafter" -> c.tollNauseaAfterLoops = Math.max(0, Math.min(1_000_000, Integer.parseInt(value)));
+				case "darknessafter" -> c.tollDarknessAfterLoops = Math.max(0, Math.min(1_000_000, Integer.parseInt(value)));
 				case "burdenrecover" -> c.burdenRecoverPerMinute = parseFinite(value);
-				case "xptoll" -> c.xpTollLevels = Integer.parseInt(value);
+				case "xptoll" -> c.xpTollLevels = Math.max(0, Math.min(1000, Integer.parseInt(value)));
 				case "accessibletoll" -> c.accessibleToll = parseBool(value);
 				case "tollintensify" -> c.tollIntensifyEvery = Math.max(0, Integer.parseInt(value));
 				case "tollmaxamp" -> c.tollMaxAmplifier = Math.max(0, Math.min(4, Integer.parseInt(value)));
@@ -226,7 +226,7 @@ public final class MatrixCommand {
 				case "rewindblockticks" -> c.rewindBlockTicks = parseBool(value);
 				case "comparatorupdates" -> c.rewindComparatorUpdates = parseBool(value);
 				case "boundary" -> c.boundaryParticles = parseBool(value);
-				case "warndistance" -> c.boundaryWarnDistance = Integer.parseInt(value);
+				case "warndistance" -> c.boundaryWarnDistance = Math.max(0, Math.min(256, Integer.parseInt(value)));
 				case "loopcue" -> c.loopCue = parseBool(value);
 				case "loopcueheartbeat" -> c.loopCueHeartbeat = parseBool(value);
 				case "flavortext" -> c.flavorText = parseBool(value);

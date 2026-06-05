@@ -11,7 +11,9 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -49,6 +51,11 @@ public final class ContainerSnapshot {
 
 	private ContainerSnapshot(List<Saved> saved) {
 		this.saved = saved;
+	}
+
+	/** How many block-entities were captured (only those in chunks loaded at set-time). For /matrix diagnose. */
+	public int size() {
+		return saved.size();
 	}
 
 	/** Capture the NBT of every block-entity whose position lies within the Domain cube. */
@@ -101,10 +108,12 @@ public final class ContainerSnapshot {
 				if (be == null) {
 					continue; // no block-entity here now (block journal restored a plain block) — skip
 				}
-				// Type guard: only reload if it's still the same block-entity we captured, so we never
-				// pour a chest's NBT into a furnace that the block journal restored at this position.
-				CompoundTag current = be.saveWithFullMetadata(provider);
-				if (!current.getStringOr("id", "").equals(s.nbt().getStringOr("id", ""))) {
+				// Type guard: only reload if it's still the same KIND of block-entity we captured, so we never
+				// pour a chest's NBT into a furnace the block journal restored at this position. Compare the
+				// registry id of the live type directly instead of fully re-serializing the live block-entity
+				// (a 27-slot chest, a shulker's contents, …) just to read one "id" string.
+				Identifier liveId = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType());
+				if (liveId == null || !liveId.toString().equals(s.nbt().getStringOr("id", ""))) {
 					continue;
 				}
 				be.loadWithComponents(TagValueInput.create(reporter, provider, s.nbt()));

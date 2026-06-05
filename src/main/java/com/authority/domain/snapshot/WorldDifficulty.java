@@ -44,6 +44,9 @@ final class WorldDifficulty {
 		if (!cfg.denserSpawns || player.tickCount % 40 != 0) {
 			return;
 		}
+		if (player.isCreative() || player.isSpectator()) {
+			return; // don't spawn hostiles around a builder/observer who can't fight the loop anyway
+		}
 		ServerLevel level = player.level();
 		if (level.getDifficulty() == Difficulty.PEACEFUL) {
 			return; // a peaceful world means no monsters — honour that
@@ -78,6 +81,9 @@ final class WorldDifficulty {
 	static void empowerDomainMobs(ServerPlayer player, AABB cube, DomainConfig cfg) {
 		if (!cfg.strongerMobs || cfg.mobStrength < 1 || player.tickCount % 40 != 0) {
 			return;
+		}
+		if (player.isCreative() || player.isSpectator()) {
+			return; // no point empowering the Domain's foes for a non-survival player
 		}
 		ServerLevel level = player.level();
 		for (Monster mob : level.getEntitiesOfClass(Monster.class, cube, Monster::isAlive)) {

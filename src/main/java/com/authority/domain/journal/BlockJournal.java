@@ -50,8 +50,13 @@ public final class BlockJournal {
 			Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE
 					| Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
 
-	/** Hard cap on distinct journaled positions across all dimensions (first-change-wins). */
-	private static final int BLOCK_CAP = 200_000;
+	/**
+	 * Current cap, read from config (clamped to a sane minimum so a tiny value can't break protection).
+	 * Public for /matrix diagnose.
+	 */
+	public static int cap() {
+		return Math.max(1_000, DomainConfig.get().blockJournalCap);
+	}
 
 	/** One journaled position: the state to revert to, and its block-entity NBT (or null). */
 	public record Entry(BlockState original, CompoundTag blockEntityNbt) {
@@ -77,10 +82,13 @@ public final class BlockJournal {
 	/** dimension -> (position -> original state). */
 	private static final Map<ResourceKey<Level>, Map<BlockPos, Entry>> JOURNALS = new HashMap<>();
 	private static volatile boolean active = false;
-	private static boolean restoring = false;
+	// Volatile to match its documented contract as a guard flag read from the setBlock mixin. All writes
+	// (restoreAll) and reads currently happen on the server thread, so this is defence-in-depth, not a
+	// current correctness requirement — but it keeps the "static volatiles" guarantee honest.
+	private static volatile boolean restoring = false;
 	private static boolean warnedCap = false;
 	/**
-	 * Sticky flag: a loop ran while the cap was hit, so that rewind reverted only the first {@link #BLOCK_CAP}
+	 * Sticky flag: a loop ran while the cap was hit, so that rewind reverted only the first {@link #cap()}
 	 * positions and the world is now permanently desynced from the checkpoint. Stays set (keeping the in-game
 	 * "memory full — re-set Matrix" warning visible) until a fresh {@code /matrix set}, since {@code warnedCap}
 	 * itself is cleared by the restore.
@@ -89,7 +97,7 @@ public final class BlockJournal {
 
 	/**
 	 * Cached serialized form + a dirty flag. The periodic ~30s flush re-serializes the whole store; on
-	 * a large journal that re-builds up to {@link #BLOCK_CAP} entries on the main thread every flush.
+	 * a large journal that re-builds up to {@link #cap()} entries on the main thread every flush.
 	 * We only rebuild the tag when the journal actually changed, so an idle armed Matrix costs nothing.
 	 */
 	private static boolean dirty = true;
@@ -127,6 +135,9 @@ public final class BlockJournal {
 		active = false;
 		JOURNALS.clear();
 		warnedCap = false;
+		// Clear the sticky "last rewind was partial (cap hit)" flag too, so /matrix clear fully resets the
+		// journal's degraded-protection state instead of leaking a stale FULL warning into the next session.
+		lastRewindPartial = false;
 		dirty = true;
 	}
 
@@ -143,11 +154,6 @@ public final class BlockJournal {
 		return totalSize();
 	}
 
-	/** The hard cap past which further block changes stop being journaled (for /matrix diagnose). */
-	public static int cap() {
-		return BLOCK_CAP;
-	}
-
 	/**
 	 * Record the ORIGINAL state at {@code pos} the first time it is about to change. Called from
 	 * the mixin HEAD, so the level still holds the pre-change state. Records in whatever dimension
@@ -157,12 +163,12 @@ public final class BlockJournal {
 		if (!active) {
 			return;
 		}
-		if (totalSize() >= BLOCK_CAP) {
+		if (totalSize() >= cap()) {
 			if (!warnedCap) {
 				warnedCap = true;
 				AuthorityDomain.LOGGER.warn(
 						"[Authority: Domain] Block journal reached {} positions; further changes won't rewind. Use /matrix clear and set a fresh Matrix.",
-						BLOCK_CAP);
+						cap());
 			}
 			return;
 		}

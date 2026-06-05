@@ -82,8 +82,10 @@ public final class EntityReviveJournal {
 		// A creature that came into being AFTER the Matrix was set (tagged by the SpawnJournal) never
 		// existed at the checkpoint. The rewind is to before it spawned, so it must simply be GONE — not
 		// revived. Without this, a mob that spawned during the armed window (e.g. zombies at night) and was
-		// then killed would be resurrected on the loop and linger in the rewound (morning) world. When
-		// pruneSpawnedEntities is off nothing carries the tag, so this is a no-op and old behaviour stands.
+		// then killed would be resurrected on the loop and linger in the rewound (morning) world. The
+		// SpawnJournal now tags spawns regardless of pruneSpawnedEntities (the prune flag gates only the
+		// sweep), so this exclusion holds even when pruning is off — fixing the phantom-revival that
+		// otherwise resurrected post-anchor kills whenever prune was disabled.
 		if (SpawnJournal.isSpawnedThisArm(entity)) {
 			return;
 		}

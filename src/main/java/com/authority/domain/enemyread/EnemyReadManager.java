@@ -101,9 +101,14 @@ public final class EnemyReadManager {
 		if (read.isEmpty()) {
 			return;
 		}
-		double perTick = DomainConfig.get().enemyReadDecayPerMinute / 1200.0; // 60s * 20 ticks
-		if (perTick <= 0.0) {
+		// Respect the master switch: disabling Enemy Read should FREEZE hard-won knowledge, not silently
+		// erode it (decay is the one read-mutating path that previously ignored its own feature flag).
+		if (!DomainConfig.get().enemyRead) {
 			return;
+		}
+		double perTick = DomainConfig.get().enemyReadDecayPerMinute / 1200.0; // 60s * 20 ticks
+		if (!(perTick > 0.0)) {
+			return; // <=0, or NaN/Inf from a hand-edited config (negated guard is NaN-safe)
 		}
 		Iterator<Map.Entry<String, Double>> it = read.entrySet().iterator();
 		while (it.hasNext()) {
@@ -272,6 +277,9 @@ public final class EnemyReadManager {
 		if (!cfg.enemyRead || (!cfg.enemyReadTelegraph && !cfg.enemyReadThreatGlow)) {
 			return;
 		}
+		if (player.isCreative() || player.isSpectator()) {
+			return; // combat telegraphs are survival aids — pointless work for a builder/observer
+		}
 		if (player.tickCount % 5 != 0) {
 			return;
 		}
@@ -370,7 +378,13 @@ public final class EnemyReadManager {
 		return Math.max(0.6, Math.min(3.0, threatRating(mob)));
 	}
 
-	/** Whether a foe is mid-attack: drinking, drawing/using an item, swinging, or aggressively charging. */
+	/**
+	 * Whether a foe is genuinely MID-ATTACK — a real, brief tell you can punish: a witch drinking, a foe
+	 * drawing/using an item (bow draw, etc.), or a melee swing in progress. Deliberately does NOT count the
+	 * bare {@code isAggressive()} flag: for vanilla melee mobs that flag is set for the WHOLE chase (set by
+	 * MeleeAttackGoal.start, cleared only by stop), so treating it as "winding up" fired the Mastered
+	 * weak-point burst + interrupt on essentially every hit, not the intended rare timed strike.
+	 */
 	private static boolean isWindingUp(LivingEntity mob) {
 		if (mob instanceof Witch witch && witch.isDrinkingPotion()) {
 			return true;
@@ -378,10 +392,7 @@ public final class EnemyReadManager {
 		if (mob.isUsingItem()) {
 			return true;
 		}
-		if (mob.swinging) {
-			return true;
-		}
-		return mob instanceof Mob m && m.isAggressive();
+		return mob.swinging;
 	}
 
 	// ---- lookups -------------------------------------------------------------------------
@@ -459,10 +470,5 @@ public final class EnemyReadManager {
 		CompoundTag root = new CompoundTag();
 		root.put("read", tag);
 		return root;
-	}
-
-	/** Reset all knowledge (used when switching single-player worlds before loading the new one). */
-	public void clearAll() {
-		read.clear();
 	}
 }

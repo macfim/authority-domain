@@ -166,6 +166,13 @@ public final class SnapshotManager {
 		Matrix m = matrices.get(player.getUUID());
 		if (m != null) {
 			m.pendingLoop = true;
+			// Persist the marker NOW (gated by flushOnLoop), so a crash/quit between this vetoed death and
+			// the end-of-tick rewind can't drop the loop — on relog the persisted marker replays restore()
+			// instead of leaving the player alive at full health, un-rewound, for free. The completed
+			// rewind clears it (and re-flushes), so a normal loop never replays.
+			if (DomainConfig.get().flushOnLoop) {
+				flush(player.level().registryAccess());
+			}
 		}
 	}
 
@@ -295,9 +302,18 @@ public final class SnapshotManager {
 					BlockPos.containing(snap.x, snap.y, snap.z), snap.radius), cfg);
 		}
 
-		// The change-log is full: tell the player in-game (not just the server log) so they re-anchor.
-		if (BlockJournal.isCapReached() && player.tickCount % 40 == 0) {
-			player.sendSystemMessage(Component.translatable("authority_domain.journal_full"), true);
+		// The change-log is full. Fail CLOSED if configured — collapse the Matrix so a death is unambiguously
+		// unprotected rather than silently HALF-protected (only the first cap-many changes would rewind);
+		// otherwise just warn in-game (and keep looping with degraded block rewind).
+		if (BlockJournal.isCapReached()) {
+			if (cfg.collapseMatrixOnJournalFull) {
+				clear(player);
+				player.sendSystemMessage(Component.translatable("authority_domain.journal_full_collapsed"), true);
+				return;
+			}
+			if (player.tickCount % 40 == 0) {
+				player.sendSystemMessage(Component.translatable("authority_domain.journal_full"), true);
+			}
 		}
 	}
 
@@ -496,7 +512,10 @@ public final class SnapshotManager {
 
 		// Tally this return, add a death's weight to the mental burden, then exact the price.
 		m.loops += 1;
-		double load = burden.merge(id, 1.0, Double::sum);
+		// Only accrue burden while the toll is active. Otherwise a long toll-off grind (e.g. the 'easy'
+		// preset) would silently bank hundreds of burden that slam in as a max-strength cliff the instant
+		// the toll is re-enabled — with the toll off, the mental weight simply isn't building.
+		double load = cfg.rewindToll ? burden.merge(id, 1.0, Double::sum) : burden.getOrDefault(id, 0.0);
 		applyRewindToll(player, load);
 		if (cfg.xpTollLevels > 0) {
 			player.giveExperienceLevels(-cfg.xpTollLevels);
@@ -648,6 +667,11 @@ public final class SnapshotManager {
 				.append(layerTag("containers", m.containers != null)).append(' ')
 				.append(layerTag("world", m.world != null)).append(' ')
 				.append(layerTag("advancements", m.advancements != null));
+		if (m.containers != null) {
+			// Only block-entities in chunks LOADED at set-time were captured; on a large-radius Domain the
+			// far edge may have been unloaded, so surface the count rather than implying full coverage.
+			sb.append(String.format("\n §7containers captured §f%d §7(chunks loaded at set-time only)", m.containers.size()));
+		}
 		sb.append(String.format("\n §7blocks journaled §f%d§7/§f%d%s",
 				BlockJournal.journaledCount(), BlockJournal.cap(),
 				BlockJournal.isCapReached() ? "  §4FULL — re-set Matrix" : ""));
@@ -742,6 +766,12 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.warn(
 						"[Authority: Domain] Matrix {} was saved by a newer version (schema {} > {}); loading it best-effort.",
 						id, md.schemaVersion(), MatrixStore.CURRENT_SCHEMA);
+			} else if (md.schemaVersion() < MatrixStore.CURRENT_SCHEMA) {
+				// Older-schema save: additive fields use optionalFieldOf so they load fine; this branch is the
+				// hook the CURRENT_SCHEMA doc promises for any future field-MEANING migration (none needed yet).
+				AuthorityDomain.LOGGER.info(
+						"[Authority: Domain] Loading Matrix {} from older schema {} (current {}); no migration needed.",
+						id, md.schemaVersion(), MatrixStore.CURRENT_SCHEMA);
 			}
 			PlayerSnapshot ps;
 			try {
@@ -752,30 +782,46 @@ public final class SnapshotManager {
 				continue; // no player anchor = no Matrix; the rest is meaningless without it
 			}
 			Matrix m = new Matrix(ps);
-			try {
-				m.entities = EntitySnapshot.fromTag(provider, md.entities());
-			} catch (Exception ex) {
-				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity layer for Matrix {} dropped (corrupt).", id, ex);
+			// Each layer is null when its config gate was OFF at capture; flush() then writes an EMPTY tag for
+			// it. Treat an empty tag as ABSENT (leave the field null) so the null-when-off invariant survives a
+			// relog. Otherwise a later loop would run an EMPTY snapshot under live config — e.g. WorldState
+			// would yank the day to tick 0 — and /matrix diagnose would falsely paint the layer as present.
+			// A genuinely captured-but-empty layer is NOT an empty tag (its toTag always writes its own key).
+			if (!md.entities().isEmpty()) {
+				try {
+					m.entities = EntitySnapshot.fromTag(provider, md.entities());
+				} catch (Exception ex) {
+					AuthorityDomain.LOGGER.error("[Authority: Domain] Entity layer for Matrix {} dropped (corrupt).", id, ex);
+				}
 			}
-			try {
-				m.containers = ContainerSnapshot.fromTag(provider, md.containers());
-			} catch (Exception ex) {
-				AuthorityDomain.LOGGER.error("[Authority: Domain] Container layer for Matrix {} dropped (corrupt).", id, ex);
+			if (!md.containers().isEmpty()) {
+				try {
+					m.containers = ContainerSnapshot.fromTag(provider, md.containers());
+				} catch (Exception ex) {
+					AuthorityDomain.LOGGER.error("[Authority: Domain] Container layer for Matrix {} dropped (corrupt).", id, ex);
+				}
 			}
-			try {
-				m.world = WorldStateSnapshot.fromTag(provider, md.world());
-			} catch (Exception ex) {
-				AuthorityDomain.LOGGER.error("[Authority: Domain] World layer for Matrix {} dropped (corrupt).", id, ex);
+			if (!md.world().isEmpty()) {
+				try {
+					m.world = WorldStateSnapshot.fromTag(provider, md.world());
+				} catch (Exception ex) {
+					AuthorityDomain.LOGGER.error("[Authority: Domain] World layer for Matrix {} dropped (corrupt).", id, ex);
+				}
 			}
-			try {
-				m.advancements = AdvancementSnapshot.fromTag(provider, md.advancements());
-			} catch (Exception ex) {
-				AuthorityDomain.LOGGER.error("[Authority: Domain] Advancement layer for Matrix {} dropped (corrupt).", id, ex);
+			if (!md.advancements().isEmpty()) {
+				try {
+					m.advancements = AdvancementSnapshot.fromTag(provider, md.advancements());
+				} catch (Exception ex) {
+					AuthorityDomain.LOGGER.error("[Authority: Domain] Advancement layer for Matrix {} dropped (corrupt).", id, ex);
+				}
 			}
 			m.loops = md.loops();
 			m.armId = md.armId();
+			m.pendingLoop = md.pendingLoop(); // a death scheduled pre-crash replays on the next tick after join
 			lastArmId = Math.max(lastArmId, md.armId()); // a future /matrix set stays distinct from saved nonces
-			burden.put(id, md.burden());
+			// Coerce a corrupt (NaN/Infinity) burden from an older save to 0 on load, so a poisoned value
+			// can't survive even when decay is disabled (the toll reads this directly).
+			burden.put(id, Double.isFinite(md.burden()) ? md.burden() : 0.0);
 			try {
 				BlockJournal.loadFrom(provider, md.journal());
 			} catch (Exception ex) {
@@ -821,6 +867,7 @@ public final class SnapshotManager {
 					burden.getOrDefault(id, 0.0),
 					m.advancements != null ? m.advancements.toTag(provider) : new CompoundTag(),
 					m.armId,
+					m.pendingLoop,
 					MatrixStore.CURRENT_SCHEMA));
 		}
 		store.set(list);
@@ -844,9 +891,12 @@ public final class SnapshotManager {
 			return;
 		}
 		double perTick = DomainConfig.get().burdenRecoverPerMinute / 1200.0; // 60s * 20 ticks
-		if (perTick <= 0.0) {
-			return;
+		if (!(perTick > 0.0)) {
+			return; // <=0, or NaN/unset (negated guard is NaN-safe, unlike `perTick <= 0.0` which is false for NaN)
 		}
-		burden.replaceAll((id, v) -> Math.max(0.0, v - perTick));
+		// Decay, self-healing any corrupt (NaN/Infinity) legacy value to 0, then drop entries that reach 0 —
+		// a 0 burden is indistinguishable from absent (getOrDefault returns 0), so the map can't grow unbounded.
+		burden.replaceAll((id, v) -> Math.max(0.0, (Double.isFinite(v) ? v : 0.0) - perTick));
+		burden.values().removeIf(v -> v <= 0.0);
 	}
 }

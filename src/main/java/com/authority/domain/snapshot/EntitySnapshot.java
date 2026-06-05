@@ -75,10 +75,12 @@ public final class EntitySnapshot {
 	}
 
 	/**
-	 * Every UUID captured at set-time (root + passengers, across the cube + margin). SpawnJournal uses
-	 * this to know which entities PRE-DATE the Matrix and must never be tagged/swept — especially after a
-	 * relog, when the in-memory "known" set is otherwise empty and a chunk-reloaded set-time pet/villager
-	 * would wrongly be treated as spawned-since.
+	 * Every UUID captured at set-time (root + passengers, across the cube + margin). Consumed by
+	 * {@code SnapshotManager.restore} to build the {@code pacifyHunters} "spared" set — a neutral mob the
+	 * loop just restored from set-time NBT re-locks onto its angry-at target during load, so it must be
+	 * spared from the post-loop pacify pass to keep the hostility you anchored on. (Pre-existence safety
+	 * for the SpawnJournal is handled separately by the durable per-entity {@code KNOWN_TAG} in NBT, not by
+	 * this set.)
 	 */
 	public Set<UUID> savedUuids() {
 		return allSavedUuids;
@@ -170,6 +172,13 @@ public final class EntitySnapshot {
 			// set-time position to relocate it to, and deleting it would lose a tamed/named pet or villager.
 			// Leave it in place. Genuinely spawned-since entities are not KNOWN and the SpawnJournal owns them.
 			if (!saved && e.entityTags().contains(SpawnJournal.KNOWN_TAG)) {
+				continue;
+			}
+			// Same defensive spare for a pre-existing entity that was never KNOWN-tagged because its chunk was
+			// UNLOADED at /matrix set (so markKnownLoaded missed it) and only loaded later: if it is a
+			// tamed/named/persistence-required creature, never delete it on the chance it's a fresh spawn — a
+			// lost pet/villager is far worse than a stray un-rewound mob.
+			if (!saved && SpawnJournal.isProtectedFromSweep(e)) {
 				continue;
 			}
 			if (!saved || willReplace.contains(uuid)) {

@@ -225,6 +225,10 @@ public final class PlayerSnapshot {
 			level = player.level();
 		}
 
+		// Dismount BEFORE teleporting. Teleporting a still-mounted player (especially across dimensions) can
+		// strand a half-mounted state; resetTransientState also dismounts but runs later, so do it up front
+		// for a clean move. The set-time vehicle is re-mounted near the end of restore.
+		player.stopRiding();
 		// Position & facing (teleportTo with a target level handles a cross-dimension move).
 		player.teleportTo(level, x, y, z, Set.of(), yaw, pitch, false);
 

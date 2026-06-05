@@ -14,10 +14,11 @@ import net.minecraft.world.level.saveddata.SavedDataType;
  * can never disturb that store's carefully back-compatible codec, and so knowledge survives even when
  * no Matrix is set (you keep what you've learned regardless of whether a Domain is armed).
  *
- * <p>The payload is one opaque {@link CompoundTag} owned by {@link EnemyReadManager} (an {@code active}
- * sub-tag of fast-fading per-fight read and a {@code library} sub-tag of the glacial lifetime tally).
- * Because the mod is single-player, the read is global (not UUID-keyed) — which also sidesteps the
- * dev-UUID churn trap that the Matrix store has to defend against with adoption logic.
+ * <p>The payload is one opaque {@link CompoundTag} owned by {@link EnemyReadManager}: a single
+ * {@code read} sub-tag mapping each foe's UUID string to its current read value (a double). Read is
+ * keyed PER INDIVIDUAL FOE by UUID, not per mob type, and there is no separate lifetime tally. Because
+ * the mod is single-player the map isn't partitioned per player, which also sidesteps the dev-UUID churn
+ * trap that the Matrix store has to defend against with adoption logic.
  */
 public final class EnemyReadStore extends SavedData {
 

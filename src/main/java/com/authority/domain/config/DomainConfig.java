@@ -30,11 +30,29 @@ public final class DomainConfig {
 	 * collapses and you're told the moment you cross — no silent "armed but can't save you" state.
 	 * Turn ON only if you want the (advanced) cross-dimension rewind, where a death in another dimension
 	 * loops you back to the anchor instead of collapsing the Matrix.
+	 *
+	 * <p><b>Known limitation:</b> only the BLOCK journal is multi-dimension. Container CONTENTS and the
+	 * entity snapshot are captured in the ANCHOR dimension's cube only (the other dimensions are unloaded
+	 * at set-time, so there is nothing to snapshot). With this ON, a chest you loot or a mob you change in
+	 * a NON-anchor dimension (e.g. the Nether) is NOT rewound by a loop — blocks you place/break there are,
+	 * but contents/entities are not. Leave OFF for a fully coherent rewind.
 	 */
 	public boolean allowDimensionTravel = false;
 
 	// --- What a loop rewinds ---
 	public boolean rewindBlocks = true;
+	/**
+	 * Hard cap on distinct block positions the change-journal tracks across all dimensions (first-change-wins).
+	 * Past it, further changes stop being journaled and a loop reverts only what fit — see
+	 * {@link #collapseMatrixOnJournalFull}. Raise for heavy terraforming; each entry costs ~tens of bytes.
+	 */
+	public int blockJournalCap = 200_000;
+	/**
+	 * What to do when the block journal fills: OFF (default) keeps looping with degraded (partial) block
+	 * rewind and warns you to re-anchor; ON fails CLOSED — the Matrix collapses the moment the cap is hit
+	 * so a death is unambiguously unprotected rather than half-protected. Pick ON for hardcore-style runs.
+	 */
+	public boolean collapseMatrixOnJournalFull = false;
 	public boolean rewindEntities = true;
 	/** Rewind block-entity CONTENTS in the Domain (looted chests, used furnaces, …) refill on a loop. */
 	public boolean rewindContainers = true;
@@ -212,9 +230,12 @@ public final class DomainConfig {
 
 	// --- Reliability ---
 	/**
-	 * Persist the Matrix the instant a loop completes (not only on the ~30s timer), so a crash right
-	 * after a rewind can't roll back the loop count + burden you just paid. Turn off only if the extra
-	 * end-of-loop save ever causes a hitch.
+	 * Persist the Matrix the instant a loop completes AND the instant a death schedules one (not only on
+	 * the ~30s timer), so a crash right after a rewind can't roll back the loop count + burden you just
+	 * paid — and a crash BETWEEN a death and its end-of-tick rewind can't drop the loop entirely (leaving
+	 * you alive, un-rewound, for free). The scheduled-loop marker is persisted on the death veto and
+	 * cleared on the completed rewind, so it survives a crash and replays on relog. Turn off only if the
+	 * extra saves ever cause a hitch — doing so re-exposes that crash window.
 	 */
 	public boolean flushOnLoop = true;
 

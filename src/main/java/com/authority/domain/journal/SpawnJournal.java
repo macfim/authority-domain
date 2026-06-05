@@ -8,6 +8,8 @@ import com.authority.domain.config.DomainConfig;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 
 /**
@@ -56,9 +58,10 @@ public final class SpawnJournal {
 	/** True while a loop is re-adding restored entities, so we don't tag them as "spawned since". */
 	private static boolean restoring = false;
 	/**
-	 * The {@code pruneSpawnedEntities} config value LATCHED at arm time. Read by both {@link #onEntityLoad}
-	 * (which tags) and {@link #sweep} (which discards), so flipping the config live with {@code /matrix
-	 * config prunespawned} mid-armed-window can't leave the tag-stamping and the sweep out of sync.
+	 * The {@code pruneSpawnedEntities} config value LATCHED at arm time. Gates the {@link #sweep} (which
+	 * discards) only — tagging in {@link #onEntityLoad} is unconditional so the spawn tag stays a reliable
+	 * "born after the anchor" signal for {@code EntityReviveJournal} even when the sweep is off. Latched so
+	 * a live {@code /matrix config prunespawned} toggle mid-window can't desync the armed sweep from arm.
 	 */
 	private static boolean prunePolicy = false;
 	/**
@@ -86,9 +89,29 @@ public final class SpawnJournal {
 	/** Arm with the Matrix's persisted nonce, so its spawn tags stay recognizable across a relog. */
 	public static void arm(long matrixArmId) {
 		active = true;
+		restoring = false; // a fresh arm always starts clean, even if a prior restore's endRestore was skipped
 		prunePolicy = DomainConfig.get().pruneSpawnedEntities;
 		armId = matrixArmId;
 		currentTag = TAG + "_" + armId;
+	}
+
+	/**
+	 * Entities whose loss would be real data — never swept or intruder-deleted even if they carry (or get
+	 * mis-stamped with) a spawn tag. Covers tamed/owned pets, custom-named mobs, and persistence-required
+	 * mobs (villagers, traders, structure/event mobs). This is the safety net for a pre-existing entity in
+	 * a chunk that was UNLOADED at {@code /matrix set} (so {@link #markKnownLoaded} never reached it) and
+	 * later loads mid-window: {@code onEntityLoad} can't tell it from a fresh spawn, but if it is one of
+	 * these we refuse to destroy it. (A genuinely fresh-spawned-then-tamed/named entity is also spared —
+	 * keeping it is the lesser evil versus deleting an irreplaceable pre-existing one.)
+	 */
+	public static boolean isProtectedFromSweep(Entity entity) {
+		if (entity.hasCustomName()) {
+			return true;
+		}
+		if (entity instanceof OwnableEntity owned && owned.getOwner() != null) {
+			return true;
+		}
+		return entity instanceof Mob mob && mob.isPersistenceRequired();
 	}
 
 	/** True if the entity was tagged as spawned-since under the CURRENT Matrix (not a prior one). */
@@ -103,6 +126,7 @@ public final class SpawnJournal {
 
 	public static void disarm() {
 		active = false;
+		restoring = false; // never leave the restore guard stuck across a clear (would silently disable tagging)
 	}
 
 	/**
@@ -132,9 +156,10 @@ public final class SpawnJournal {
 		if (!active || restoring || entity instanceof Player) {
 			return; // restoring: the cube snapshot / revive journal are re-adding set-time entities
 		}
-		if (!prunePolicy) {
-			return; // prune was off when this Matrix was armed (latched, ignores a live mid-window toggle)
-		}
+		// NB: tagging is intentionally NOT gated by prunePolicy. Even when pruning (the sweep) is off, the
+		// spawn tag is the signal EntityReviveJournal uses to know a creature came into being AFTER the
+		// anchor and so must NOT be revived. Gating the tag on the prune flag silently re-enabled phantom
+		// revival of post-anchor mobs whenever prune was off. The prune flag now gates only the sweep.
 		if (entity.entityTags().contains(currentTag)) {
 			return; // already stamped under THIS Matrix (e.g. chunk reload of a previously-tagged entity)
 		}
@@ -147,6 +172,14 @@ public final class SpawnJournal {
 			// stale tag and mark it KNOWN so neither the sweep nor the cube intruder-scan can destroy it.
 			// Never stamp it as spawned-this-arm.
 			stripForeignSpawnTags(entity);
+			entity.addTag(KNOWN_TAG);
+			return;
+		}
+		if (isProtectedFromSweep(entity)) {
+			// A tamed/named/persistence-required entity loading mid-window is almost certainly a pre-existing
+			// one whose chunk was UNLOADED at set-time (so markKnownLoaded missed it). ENTITY_LOAD can't
+			// prove spawn-vs-reload, so rather than risk deleting an irreplaceable pet/villager we mark it
+			// KNOWN (durably spared) instead of stamping it as spawned-this-arm.
 			entity.addTag(KNOWN_TAG);
 			return;
 		}
@@ -196,6 +229,9 @@ public final class SpawnJournal {
 				}
 				if (entity.entityTags().contains(KNOWN_TAG)) {
 					continue; // pre-dates the Matrix — never sweep it, even if it carries a stale spawn tag
+				}
+				if (isProtectedFromSweep(entity)) {
+					continue; // tamed/named/persistent — never destroy it even if it was mis-stamped as spawned
 				}
 				if (entity.entityTags().contains(currentTag)) {
 					doomed.add(entity); // spawned-since under THIS Matrix (a prior Matrix's nonce is ignored)

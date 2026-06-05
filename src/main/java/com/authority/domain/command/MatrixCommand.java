@@ -23,6 +23,12 @@ public final class MatrixCommand {
 
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal("matrix")
+				// Single-player only by design. The loop's journals/config are static, world-global singletons,
+				// so on a world Opened to LAN a guest could disarm the host's Matrix or rewrite the shared
+				// config. Gate the whole command tree to a NON-published (pure local) world: this preserves
+				// normal single-player use (even without cheats, where it runs at permission 0) and refuses
+				// the command entirely once the world is published, where the mod is unsupported anyway.
+				.requires(src -> src.getServer() != null && !src.getServer().isPublished())
 				.then(Commands.literal("set").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					AuthorityDomain.SNAPSHOTS.capture(player);
@@ -101,9 +107,33 @@ public final class MatrixCommand {
 												StringArgumentType.getString(ctx, "value")))))));
 	}
 
+	/**
+	 * Strict boolean parse: accepts the known true/false tokens and otherwise throws (routed to the same
+	 * "not a valid value" failure as a bad number), so a typo like {@code ture} or {@code enable} is
+	 * rejected instead of silently coercing to {@code false} and reporting success.
+	 */
 	private static boolean parseBool(String v) {
-		return v.equalsIgnoreCase("true") || v.equals("1") || v.equalsIgnoreCase("on")
-				|| v.equalsIgnoreCase("yes");
+		if (v.equalsIgnoreCase("true") || v.equals("1") || v.equalsIgnoreCase("on") || v.equalsIgnoreCase("yes")) {
+			return true;
+		}
+		if (v.equalsIgnoreCase("false") || v.equals("0") || v.equalsIgnoreCase("off") || v.equalsIgnoreCase("no")) {
+			return false;
+		}
+		throw new NumberFormatException(v); // caught in applyConfig -> config.nan failure
+	}
+
+	/**
+	 * Parse a finite double or throw. {@code Double.parseDouble} accepts the literals {@code "NaN"} and
+	 * {@code "Infinity"} without error; left unchecked these poison burden/read (e.g. NaN slips every
+	 * {@code Math.max(0, …)} clamp and the {@code <= 0} decay guard, sticking forever and persisting to
+	 * disk). Reject non-finite values up front, routing them to the existing config.nan failure.
+	 */
+	private static double parseFinite(String v) {
+		double d = Double.parseDouble(v);
+		if (!Double.isFinite(d)) {
+			throw new NumberFormatException(v);
+		}
+		return d;
 	}
 
 	/**
@@ -180,7 +210,7 @@ public final class MatrixCommand {
 				case "toll" -> c.rewindToll = parseBool(value);
 				case "nauseaafter" -> c.tollNauseaAfterLoops = Integer.parseInt(value);
 				case "darknessafter" -> c.tollDarknessAfterLoops = Integer.parseInt(value);
-				case "burdenrecover" -> c.burdenRecoverPerMinute = Double.parseDouble(value);
+				case "burdenrecover" -> c.burdenRecoverPerMinute = parseFinite(value);
 				case "xptoll" -> c.xpTollLevels = Integer.parseInt(value);
 				case "accessibletoll" -> c.accessibleToll = parseBool(value);
 				case "tollintensify" -> c.tollIntensifyEvery = Math.max(0, Integer.parseInt(value));
@@ -191,6 +221,8 @@ public final class MatrixCommand {
 				case "rewindentities" -> c.rewindEntities = parseBool(value);
 				case "rewindcontainers" -> c.rewindContainers = parseBool(value);
 				case "rewindblocks" -> c.rewindBlocks = parseBool(value);
+				case "blockjournalcap" -> c.blockJournalCap = Math.max(1_000, Math.min(5_000_000, Integer.parseInt(value)));
+				case "collapseonjournalfull" -> c.collapseMatrixOnJournalFull = parseBool(value);
 				case "rewindblockticks" -> c.rewindBlockTicks = parseBool(value);
 				case "comparatorupdates" -> c.rewindComparatorUpdates = parseBool(value);
 				case "boundary" -> c.boundaryParticles = parseBool(value);
@@ -226,17 +258,17 @@ public final class MatrixCommand {
 				case "strongermobs" -> c.strongerMobs = parseBool(value);
 				case "mobstrength" -> c.mobStrength = Math.max(0, Math.min(5, Integer.parseInt(value)));
 				case "enemyread" -> c.enemyRead = parseBool(value);
-				case "readgainhit" -> c.enemyReadGainHit = Math.max(0.0, Double.parseDouble(value));
-				case "readgainsurvive" -> c.enemyReadGainSurvive = Math.max(0.0, Double.parseDouble(value));
-				case "readgaindeath" -> c.enemyReadGainDeath = Math.max(0.0, Double.parseDouble(value));
-				case "readsoftcap" -> c.enemyReadSoftCap = Math.max(0.0, Double.parseDouble(value));
-				case "readdecay" -> c.enemyReadDecayPerMinute = Math.max(0.0, Double.parseDouble(value));
-				case "readobservedat" -> c.enemyReadObservedAt = Math.max(0.0, Double.parseDouble(value));
-				case "readstudiedat" -> c.enemyReadStudiedAt = Math.max(0.0, Double.parseDouble(value));
-				case "readmasteredat" -> c.enemyReadMasteredAt = Math.max(0.0, Double.parseDouble(value));
-				case "readdamagebonus" -> c.enemyReadDamageBonusMax = Math.max(0.0, Double.parseDouble(value));
-				case "readresist" -> c.enemyReadResistMax = Math.max(0.0, Math.min(0.95, Double.parseDouble(value)));
-				case "readweakpoint" -> c.enemyReadWeakPointBonus = Math.max(0.0, Double.parseDouble(value));
+				case "readgainhit" -> c.enemyReadGainHit = Math.max(0.0, parseFinite(value));
+				case "readgainsurvive" -> c.enemyReadGainSurvive = Math.max(0.0, parseFinite(value));
+				case "readgaindeath" -> c.enemyReadGainDeath = Math.max(0.0, parseFinite(value));
+				case "readsoftcap" -> c.enemyReadSoftCap = Math.max(0.0, parseFinite(value));
+				case "readdecay" -> c.enemyReadDecayPerMinute = Math.max(0.0, parseFinite(value));
+				case "readobservedat" -> c.enemyReadObservedAt = Math.max(0.0, parseFinite(value));
+				case "readstudiedat" -> c.enemyReadStudiedAt = Math.max(0.0, parseFinite(value));
+				case "readmasteredat" -> c.enemyReadMasteredAt = Math.max(0.0, parseFinite(value));
+				case "readdamagebonus" -> c.enemyReadDamageBonusMax = Math.max(0.0, parseFinite(value));
+				case "readresist" -> c.enemyReadResistMax = Math.max(0.0, Math.min(0.95, parseFinite(value)));
+				case "readweakpoint" -> c.enemyReadWeakPointBonus = Math.max(0.0, parseFinite(value));
 				case "readinterrupt" -> c.enemyReadInterrupt = parseBool(value);
 				case "readtelegraph" -> c.enemyReadTelegraph = parseBool(value);
 				case "readthreatglow" -> c.enemyReadThreatGlow = parseBool(value);
@@ -271,7 +303,9 @@ public final class MatrixCommand {
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather
 				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers
 				+ "§7,§fblocks=" + c.rewindBlocks + "§7,§fblockTicks=" + c.rewindBlockTicks
-				+ "§7,§fcomparators=" + c.rewindComparatorUpdates + "\n"
+				+ "§7,§fcomparators=" + c.rewindComparatorUpdates
+				+ " §7blockJournalCap=§f" + c.blockJournalCap
+				+ " §7collapseOnJournalFull=§f" + c.collapseMatrixOnJournalFull + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7loopCue=§f" + c.loopCue + " §7loopCueHeartbeat=§f" + c.loopCueHeartbeat
 				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause

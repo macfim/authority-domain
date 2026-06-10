@@ -252,6 +252,14 @@ public final class PlayerSnapshot {
 		// The carried copy must simply vanish on the rewind.
 		player.containerMenu.setCarried(ItemStack.EMPTY);
 		player.inventoryMenu.setCarried(ItemStack.EMPTY);
+		// Close any open menu BEFORE overwriting the inventory, for the same reason: closing a crafting
+		// table / anvil / enchanting screen returns its input slots to the player inventory. Done here,
+		// those returns land in the PRE-rewind inventory and are overwritten below; left to the later
+		// closeContainer() (in resetTransientState), they were stuffed into the rewound inventory —
+		// duping them, since the same items are also restored by this snapshot or the container layer.
+		if (player.hasContainerOpen()) {
+			player.closeContainer();
+		}
 
 		// Inventory container slots (hotbar, main, off-hand).
 		Inventory inv = player.getInventory();

@@ -45,9 +45,6 @@ public final class SnapshotManager {
 	/** Built-in default Domain radius (the leash half-extent); overridden by config + /matrix radius. */
 	public static final int DEFAULT_RADIUS = 48;
 
-	/** Squared search radius for finding the raid centered near the anchor to stop on a loop (~144 blocks). */
-	private static final int RAID_CLEAR_RANGE_SQR = 144 * 144;
-
 	/** Current configurable Domain radius; applies to the next /matrix set. */
 	private int radius = DEFAULT_RADIUS;
 
@@ -95,7 +92,14 @@ public final class SnapshotManager {
 	public void capture(ServerPlayer player) {
 		UUID id = player.getUUID();
 		ServerLevel level = player.level();
+		MinecraftServer server = level.getServer();
 		DomainConfig cfg = DomainConfig.get();
+
+		// Durably mark every loaded entity as PRE-DATING this Matrix BEFORE the cube capture, so the
+		// snapshot NBT itself carries the KNOWN tag — a loop-restored entity is then recognized as
+		// pre-existing from the moment it's re-added, with no window in which a chunk cycle could
+		// misclassify it.
+		SpawnJournal.markKnownLoaded(server);
 
 		Matrix m = new Matrix(PlayerSnapshot.capture(player, radius, cfg.entityMargin));
 		if (cfg.rewindEntities) {
@@ -125,7 +129,6 @@ public final class SnapshotManager {
 		matrices.put(id, m);
 
 		// Single-player has one Matrix; drop any stale entries left by old (different-UUID) sessions.
-		MinecraftServer server = level.getServer();
 		if (server != null && server.isSingleplayer() && !server.isPublished()) {
 			retainOnly(id);
 		}
@@ -139,10 +142,7 @@ public final class SnapshotManager {
 			BlockJournal.disarm();
 		}
 		EntityReviveJournal.arm();
-		SpawnJournal.arm(m.armId);
-		// Durably mark every entity that already exists as PRE-DATING this Matrix, so a chunk reload of a
-		// pre-existing creature (even after a full relog) is never mistaken for a fresh spawn and swept.
-		SpawnJournal.markKnownLoaded(server);
+		SpawnJournal.arm(m.armId); // markKnownLoaded already ran (top of capture, before the cube snapshot)
 		flush(level.registryAccess());
 	}
 
@@ -492,8 +492,11 @@ public final class SnapshotManager {
 		if (cfg.rewindRaids) {
 			try {
 				BlockPos anchorPos = BlockPos.containing(snap.x, snap.y, snap.z);
+				// Scale the search with the Domain: a fixed 144 misses a raid raging at the far edge of a
+				// large-radius (up to 256) Domain, leaving an orphaned wave-spawning raid after the rewind.
+				int raidRange = Math.max(144, snap.radius + 32);
 				net.minecraft.world.entity.raid.Raid raid =
-						anchorLevel.getRaids().getNearbyRaid(anchorPos, RAID_CLEAR_RANGE_SQR);
+						anchorLevel.getRaids().getNearbyRaid(anchorPos, raidRange * raidRange);
 				if (raid != null && raid.isActive()) {
 					raid.stop();
 				}
@@ -795,7 +798,10 @@ public final class SnapshotManager {
 				ps = PlayerSnapshot.fromTag(provider, md.player());
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error(
-						"[Authority: Domain] Player layer for Matrix {} is unreadable; dropping this Matrix.", id, ex);
+						"[Authority: Domain] Player layer for Matrix {} is unreadable; dropping this Matrix (burden kept).", id, ex);
+				// Salvage the burden even though the Matrix is lost: the mental weight is documented to
+				// outlive the Matrix, and without this the next flush would erase it from disk permanently.
+				burden.put(id, Double.isFinite(md.burden()) ? md.burden() : 0.0);
 				continue; // no player anchor = no Matrix; the rest is meaningless without it
 			}
 			Matrix m = new Matrix(ps);

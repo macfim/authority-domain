@@ -458,7 +458,11 @@ public final class EnemyReadManager {
 		read.clear();
 		CompoundTag tag = root.getCompoundOrEmpty("read");
 		for (String key : tag.keySet()) {
-			read.put(key, tag.getDoubleOr(key, 0.0));
+			// Coerce a corrupt (NaN/Infinity) value to 0 on load: decay can never remove a non-finite
+			// entry (non-finite minus perTick stays non-finite), and Infinity would grant permanent
+			// MASTERED against that foe.
+			double v = tag.getDoubleOr(key, 0.0);
+			read.put(key, Double.isFinite(v) ? v : 0.0);
 		}
 	}
 

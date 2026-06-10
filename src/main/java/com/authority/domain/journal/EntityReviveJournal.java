@@ -170,9 +170,16 @@ public final class EntityReviveJournal {
 			if (level == null) {
 				continue;
 			}
-			if (level.getEntityInAnyDimension(e.getKey()) != null) {
+			Entity existingRoot = level.getEntityInAnyDimension(e.getKey());
+			boolean backAlive = existingRoot != null && !existingRoot.isRemoved()
+					&& !(existingRoot instanceof LivingEntity living && !living.isAlive());
+			if (backAlive) {
 				// Root already alive again (e.g. restored by the cube snapshot): it IS a faithfully
 				// restored set-time foe, so mark it handled — the loop's pacify pass must spare it too.
+				// The aliveness test matters: a corpse mid-death-animation (a LivingEntity stays in the
+				// entity index for ~20 ticks after dying) is NOT "back" — a plain non-null check mistook
+				// a mob killed in the last second before the loop for a restored one and never revived it.
+				// The corpse itself is cleared by the stack-clearing pass below before the re-add.
 				handled.addAll(dead.stackUuids());
 				continue;
 			}

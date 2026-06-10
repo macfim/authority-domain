@@ -45,10 +45,16 @@ import net.minecraft.world.level.storage.ValueInput;
  * guards against that.
  */
 public final class BlockJournal {
-	/** Restore without neighbour cascades, drops, or block-entity side effects, but notify clients. */
+	/**
+	 * Restore without neighbour cascades, drops, block-entity side effects, or onPlace side effects —
+	 * but notify clients. SKIP_ON_PLACE matters: without it each restored block runs its onPlace hook
+	 * mid-restore, so a carved pumpkin completing a golem pattern ASSEMBLES the golem (consuming the
+	 * just-restored blocks), a sponge re-absorbs restored water, etc. — all while journaling is
+	 * suppressed, permanently mutating the rewound world.
+	 */
 	private static final int RESTORE_FLAGS =
-			Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE
-					| Block.UPDATE_SUPPRESS_DROPS | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS;
+			Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE | Block.UPDATE_SUPPRESS_DROPS
+					| Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS | Block.UPDATE_SKIP_ON_PLACE;
 
 	/**
 	 * Current cap, read from config (clamped to a sane minimum so a tiny value can't break protection).

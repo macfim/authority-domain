@@ -180,15 +180,21 @@ public final class EntitySnapshot {
 			// A pre-existing (KNOWN-tagged) entity that was never captured — it sat outside cube+margin at
 			// set-time — but has since drifted into the scan region must NOT be destroyed: we have no
 			// set-time position to relocate it to, and deleting it would lose a tamed/named pet or villager.
-			// Leave it in place. Genuinely spawned-since entities are not KNOWN and the SpawnJournal owns them.
-			if (!saved && e.entityTags().contains(SpawnJournal.KNOWN_TAG)) {
+			// Leave it in place. EXCEPT a KNOWN entity that ALSO carries the current spawn tag: that pair
+			// marks a mob RE-MATERIALIZED this arm (a conversion — zombie→drowned, slime split — copies the
+			// source's tags into a new entity on the spawn path). Its set-time SOURCE is what this snapshot
+			// restores, so sparing the product kept both: one duplicate mob per conversion per loop.
+			if (!saved && e.entityTags().contains(SpawnJournal.KNOWN_TAG) && !SpawnJournal.isSpawnedThisArm(e)) {
 				continue;
 			}
-			// Same defensive spare for a pre-existing entity that was never KNOWN-tagged because its chunk was
-			// UNLOADED at /matrix set (so markKnownLoaded missed it) and only loaded later: if it is a
+			// Same defensive spare for an entity with NO classification tag (it slipped both markKnownLoaded
+			// and the spawn-path tagger — e.g. it pre-dates this build's tagging scheme): if it is a
 			// tamed/named/persistence-required creature, never delete it on the chance it's a fresh spawn — a
-			// lost pet/villager is far worse than a stray un-rewound mob.
-			if (!saved && SpawnJournal.isProtectedFromSweep(e)) {
+			// lost pet/villager is far worse than a stray un-rewound mob. But an entity PROVABLY spawned
+			// this arm (stamped at addFreshEntity) is not spared by becoming persistence-required (it picked
+			// up loot) or named/tamed mid-window: it never existed at the anchor, so the rewound moment
+			// doesn't contain it (gated by pruneProtectedSpawns, latched at arm).
+			if (!saved && !SpawnJournal.sweepableDespiteProtection(e) && SpawnJournal.isProtectedFromSweep(e)) {
 				continue;
 			}
 			if (!saved || willReplace.contains(uuid)) {

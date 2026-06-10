@@ -210,7 +210,7 @@ public final class MatrixCommand {
 				case "toll" -> c.rewindToll = parseBool(value);
 				case "nauseaafter" -> c.tollNauseaAfterLoops = Math.max(0, Math.min(1_000_000, Integer.parseInt(value)));
 				case "darknessafter" -> c.tollDarknessAfterLoops = Math.max(0, Math.min(1_000_000, Integer.parseInt(value)));
-				case "burdenrecover" -> c.burdenRecoverPerMinute = parseFinite(value);
+				case "burdenrecover" -> c.burdenRecoverPerMinute = Math.max(0.0, parseFinite(value));
 				case "xptoll" -> c.xpTollLevels = Math.max(0, Math.min(1000, Integer.parseInt(value)));
 				case "accessibletoll" -> c.accessibleToll = parseBool(value);
 				case "tollintensify" -> c.tollIntensifyEvery = Math.max(0, Integer.parseInt(value));
@@ -252,6 +252,7 @@ public final class MatrixCommand {
 				case "rewindspawnpoint" -> c.rewindSpawnPoint = parseBool(value);
 				case "rewindraids" -> c.rewindRaids = parseBool(value);
 				case "prunespawned" -> c.pruneSpawnedEntities = parseBool(value);
+				case "pruneprotectedspawns" -> c.pruneProtectedSpawns = parseBool(value);
 				case "denserspawns" -> c.denserSpawns = parseBool(value);
 				case "maxmobs" -> c.denserSpawnsMax = Math.max(0, Math.min(100, Integer.parseInt(value)));
 				case "allowcreepers" -> c.denserSpawnsCreepers = parseBool(value);
@@ -321,6 +322,7 @@ public final class MatrixCommand {
 				+ " §7rewindMount=§f" + c.rewindMount + " §7rewindRaids=§f" + c.rewindRaids
 				+ " §7rewindSpawnPoint=§f" + c.rewindSpawnPoint
 				+ " §7pruneSpawned=§f" + c.pruneSpawnedEntities
+				+ " §7pruneProtectedSpawns=§f" + c.pruneProtectedSpawns
 				+ " §7playerExtras=§f" + c.rewindPlayerExtras + " §7wardenWarning=§f" + c.rewindWardenWarning
 				+ " §7enchantSeed=§f" + c.rewindEnchantmentSeed + "\n"
 				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax

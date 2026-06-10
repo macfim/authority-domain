@@ -6,7 +6,8 @@
 		"FoodDataAccessor",
 		"LevelSetBlockMixin",
 		"LivingEntityDamageMixin",
-		"PlayerEnchantmentSeedAccessor"
+		"PlayerEnchantmentSeedAccessor",
+		"ServerLevelAddEntityMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

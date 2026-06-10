@@ -118,10 +118,11 @@ public class AuthorityDomain implements ModInitializer {
 		// killed for good is harmless — its UUID never returns, so the stale entry is never consulted and
 		// simply fades out via decay (with a size cap in EnemyReadManager as a backstop if decay is off).
 
-		// While armed, tag every entity that comes into being (loot/XP dropped outside the cube, mobs
-		// that spawn outside it, projectiles, falling blocks) so the loop can remove exactly those —
-		// closing the dupes the cube snapshot can't reach. Restored cube entities are added later, so
-		// they never get tagged.
+		// While armed, CLASSIFY every entity arriving in the world. The spawn TAGGING itself happens in
+		// ServerLevelAddEntityMixin (the addFreshEntity spawn path — the provable "born after the anchor"
+		// signal), which runs before this event fires; so an arrival still untagged here came by a
+		// non-spawn path (chunk load, cross-dimension re-add) and is marked KNOWN as pre-existing.
+		// Restored cube entities are re-added under the journal's restoring guard, so they get neither.
 		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
 			if (SpawnJournal.isActive()) {
 				SpawnJournal.onEntityLoad(entity);

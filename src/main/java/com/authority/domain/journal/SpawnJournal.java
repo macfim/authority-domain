@@ -23,16 +23,20 @@ import net.minecraft.world.entity.player.Player;
  *       the cube snapshot never saw them, so a spawner farm by your anchor would accumulate every redo.</li>
  * </ul>
  *
- * <p>Mechanism: on {@code ServerEntityEvents.ENTITY_LOAD} while armed, stamp a spawn tag (the {@link #TAG}
- * prefix plus the Matrix's nonce) persisted in the entity's NBT, so it survives chunk unload/relog. On a
- * loop, sweep every loaded entity in every dimension and discard the ones carrying the CURRENT nonce.
+ * <p>Mechanism: while armed, stamp a spawn tag (the {@link #TAG} prefix plus the Matrix's nonce,
+ * persisted in the entity's NBT so it survives chunk unload/relog) on every entity at the moment it
+ * comes into being — {@link #onFreshSpawn}, called from the {@code ServerLevel.addFreshEntity} mixin,
+ * the one path every genuine spawn takes and no chunk-reload/teleport re-add ever does. On a loop,
+ * sweep every loaded entity in every dimension and discard the ones carrying the CURRENT nonce.
  *
- * <p>The danger is that {@code ENTITY_LOAD} also fires on chunk RELOAD, so a creature that PRE-DATES the
- * Matrix and whose chunk merely cycled would be mistaken for a fresh spawn and wrongly swept. To prevent
- * that we stamp a SECOND durable tag, {@link #KNOWN_TAG}, on every entity that exists at {@code /matrix
- * set} time (see {@link #markKnownLoaded}); anything carrying it is never tagged or swept. Because it
- * lives in the entity's NBT it survives a full relog, so a set-time pet/villager/animal whose chunk cycles
- * after a restart still survives the loop.
+ * <p>{@code ServerEntityEvents.ENTITY_LOAD} ({@link #onEntityLoad}) fires for fresh spawns AND chunk
+ * reloads alike, so it can no longer be the tagger; instead it CLASSIFIES arrivals. A fresh spawn was
+ * already stamped at {@code addFreshEntity} before the event fired, so any UNtagged arrival reached the
+ * world by a non-spawn path (chunk load, worldgen entities, cross-dimension re-add) and therefore
+ * PRE-DATES the Matrix: it is marked with the SECOND durable tag, {@link #KNOWN_TAG} — the same tag
+ * {@link #markKnownLoaded} stamps on everything loaded at {@code /matrix set}. Anything KNOWN is never
+ * swept. Because both tags live in entity NBT they survive a full relog, so a set-time pet/villager —
+ * or a wild animal whose chunk was unloaded when the Matrix was set — survives the loop.
  *
  * <p>A spawn tag from a PRIOR Matrix is made harmless by the per-Matrix nonce, NOT by relying on re-marking
  * it KNOWN: the previous design left a tag from Matrix-1 (leaked in unloaded-chunk NBT past a clear) able to
@@ -59,11 +63,19 @@ public final class SpawnJournal {
 	private static boolean restoring = false;
 	/**
 	 * The {@code pruneSpawnedEntities} config value LATCHED at arm time. Gates the {@link #sweep} (which
-	 * discards) only — tagging in {@link #onEntityLoad} is unconditional so the spawn tag stays a reliable
+	 * discards) only — tagging in {@link #onFreshSpawn} is unconditional so the spawn tag stays a reliable
 	 * "born after the anchor" signal for {@code EntityReviveJournal} even when the sweep is off. Latched so
 	 * a live {@code /matrix config prunespawned} toggle mid-window can't desync the armed sweep from arm.
 	 */
 	private static boolean prunePolicy = false;
+	/**
+	 * The {@code pruneProtectedSpawns} config value LATCHED at arm time. When on (default), the spawn tag —
+	 * now stamped on the PROVABLE spawn path, not the ambiguous load event — outranks
+	 * {@link #isProtectedFromSweep}: a mob that spawned mid-window and then picked up your dropped gear
+	 * (which sets persistence-required) or was named/tamed still never existed at the anchor, so the loop
+	 * removes it. Off = the old conservative behaviour (such entities are spared and can accumulate).
+	 */
+	private static boolean pruneProtectedPolicy = true;
 	/**
 	 * The current Matrix's nonce, set at {@link #arm(long)} and persisted with the Matrix. The spawn tag is
 	 * {@code TAG + "_" + armId}, so a leaked tag from a PRIOR Matrix (e.g. one that survived in unloaded-chunk
@@ -91,18 +103,20 @@ public final class SpawnJournal {
 		active = true;
 		restoring = false; // a fresh arm always starts clean, even if a prior restore's endRestore was skipped
 		prunePolicy = DomainConfig.get().pruneSpawnedEntities;
+		pruneProtectedPolicy = DomainConfig.get().pruneProtectedSpawns;
 		armId = matrixArmId;
 		currentTag = TAG + "_" + armId;
 	}
 
 	/**
-	 * Entities whose loss would be real data — never swept or intruder-deleted even if they carry (or get
-	 * mis-stamped with) a spawn tag. Covers tamed/owned pets, custom-named mobs, and persistence-required
-	 * mobs (villagers, traders, structure/event mobs). This is the safety net for a pre-existing entity in
-	 * a chunk that was UNLOADED at {@code /matrix set} (so {@link #markKnownLoaded} never reached it) and
-	 * later loads mid-window: {@code onEntityLoad} can't tell it from a fresh spawn, but if it is one of
-	 * these we refuse to destroy it. (A genuinely fresh-spawned-then-tamed/named entity is also spared —
-	 * keeping it is the lesser evil versus deleting an irreplaceable pre-existing one.)
+	 * Entities whose loss would be real data when their freshness is UNCERTAIN — covers tamed/owned pets,
+	 * custom-named mobs, and persistence-required mobs (villagers, traders, structure/event mobs). This is
+	 * the safety net for an entity with NO classification tag at all (pre-dating the tagging scheme, or
+	 * stamped by an older build's ambiguous event tagger): rather than risk an irreplaceable pre-existing
+	 * pet/villager, we refuse to destroy it. An entity stamped on the PROVABLE spawn path is different —
+	 * see {@link #sweepableDespiteProtection}: certainty outranks this shield (by default), because a
+	 * fresh-spawned mob that later picks up loot (persistence-required!) or a name never existed at the
+	 * anchor and would otherwise squat in the Domain across every loop.
 	 */
 	public static boolean isProtectedFromSweep(Entity entity) {
 		if (entity.hasCustomName()) {
@@ -117,6 +131,18 @@ public final class SpawnJournal {
 	/** True if the entity was tagged as spawned-since under the CURRENT Matrix (not a prior one). */
 	public static boolean isSpawnedThisArm(Entity entity) {
 		return entity.entityTags().contains(currentTag);
+	}
+
+	/**
+	 * True when this entity's spawn tag PROVES it came into being under the current Matrix and policy says
+	 * the {@link #isProtectedFromSweep} shield must NOT spare it (config {@code pruneProtectedSpawns},
+	 * latched at arm). The shield exists for entities whose freshness is UNCERTAIN; an entity stamped on
+	 * the {@code addFreshEntity} spawn path is certain, so picking up loot (persistence-required), a name,
+	 * or an owner after it spawned doesn't earn it a place in a moment it never existed in. Consulted by
+	 * both {@link #sweep} and the cube intruder-scan in {@code EntitySnapshot.restore}.
+	 */
+	public static boolean sweepableDespiteProtection(Entity entity) {
+		return pruneProtectedPolicy && isSpawnedThisArm(entity);
 	}
 
 	/** Whether a scoreboard tag is one of our spawn tags — the current nonce, a prior one, or legacy bare. */
@@ -148,11 +174,12 @@ public final class SpawnJournal {
 	}
 
 	/**
-	 * Tag a freshly-loaded entity if it's the kind a loop should erase. Called from the entity-load
-	 * hook. We tag only loose loot, XP orbs, and mobs/creatures — never players, never entities that
-	 * already carry the tag, and never an entity that PRE-DATES the Matrix ({@link #KNOWN_TAG}).
+	 * Stamp a PROVABLY fresh-spawned entity (and any pre-attached riders) as born-after-the-anchor.
+	 * Called from the {@code ServerLevel.addFreshEntity} mixin — the one path every genuine spawn takes
+	 * and that no chunk-reload / cross-dimension re-add ever does — BEFORE the add fires
+	 * {@code ENTITY_LOAD}, so {@link #onEntityLoad} can treat any still-untagged arrival as pre-existing.
 	 */
-	public static void onEntityLoad(Entity entity) {
+	public static void onFreshSpawn(Entity entity) {
 		if (!active || restoring || entity instanceof Player) {
 			return; // restoring: the cube snapshot / revive journal are re-adding set-time entities
 		}
@@ -160,11 +187,50 @@ public final class SpawnJournal {
 		// spawn tag is the signal EntityReviveJournal uses to know a creature came into being AFTER the
 		// anchor and so must NOT be revived. Gating the tag on the prune flag silently re-enabled phantom
 		// revival of post-anchor mobs whenever prune was off. The prune flag now gates only the sweep.
+		for (Entity member : entity.getSelfAndPassengers().toList()) {
+			if (member instanceof Player || member.entityTags().contains(currentTag)) {
+				continue;
+			}
+			if (hasForeignSpawnTag(member)) {
+				// A stale tag from a PRIOR Matrix arriving on the spawn path = a conversion of a mob that
+				// pre-dated this checkpoint. Strip the inert tag and fall through to the KNOWN+fresh stamp.
+				stripForeignSpawnTags(member);
+				member.addTag(KNOWN_TAG);
+			}
+			if (member.entityTags().contains(KNOWN_TAG)) {
+				// A mob CONVERSION (zombie→drowned, slime split, villager→zombie villager) copies the old
+				// mob's NBT — tags included — into a brand-new entity and re-adds it through the spawn path.
+				// This "fresh" entity REPLACES one that existed at the anchor, so it keeps KNOWN (the sweep
+				// must never destroy it outright, and a kill must not phantom-revive a pure fresh spawn) —
+				// but it ALSO gets the spawn tag, marking it RE-MATERIALIZED this arm. The cube intruder-scan
+				// uses that pair to remove an in-cube conversion product whose set-time SOURCE the snapshot
+				// is about to restore; without it, every loop kept the drowned AND re-created the zombie,
+				// duplicating one mob per conversion per loop.
+				member.addTag(currentTag);
+				continue;
+			}
+			member.addTag(currentTag);
+		}
+	}
+
+	/**
+	 * Classify an entity arriving in the world. Called from the {@code ENTITY_LOAD} hook, which fires for
+	 * fresh spawns and chunk reloads ALIKE — but a fresh spawn was already stamped by {@link #onFreshSpawn}
+	 * before this event fired, so an UNtagged, un-KNOWN arrival reached the world by a non-spawn path
+	 * (chunk load of an entity that was unloaded at {@code /matrix set}, worldgen chunk entities, a
+	 * cross-dimension re-add): it PRE-DATES the Matrix and is durably marked {@link #KNOWN_TAG}. This
+	 * closes the old "wild un-named animal in a chunk unloaded at set-time gets swept" hole — under the
+	 * event-only design such an arrival was indistinguishable from a spawn and was doomed by default.
+	 */
+	public static void onEntityLoad(Entity entity) {
+		if (!active || restoring || entity instanceof Player) {
+			return; // restoring: the cube snapshot / revive journal are re-adding set-time entities
+		}
 		if (entity.entityTags().contains(currentTag)) {
-			return; // already stamped under THIS Matrix (e.g. chunk reload of a previously-tagged entity)
+			return; // stamped on the spawn path under THIS Matrix (or a chunk reload of such an entity)
 		}
 		if (entity.entityTags().contains(KNOWN_TAG)) {
-			return; // existed when the Matrix was armed — a chunk-reload, not a fresh spawn; never tag it
+			return; // already classified as pre-dating the Matrix
 		}
 		if (hasForeignSpawnTag(entity)) {
 			// Tagged as spawned-since under a PRIOR Matrix (now cleared) and leaked here in chunk NBT. It
@@ -175,17 +241,8 @@ public final class SpawnJournal {
 			entity.addTag(KNOWN_TAG);
 			return;
 		}
-		if (isProtectedFromSweep(entity)) {
-			// A tamed/named/persistence-required entity loading mid-window is almost certainly a pre-existing
-			// one whose chunk was UNLOADED at set-time (so markKnownLoaded missed it). ENTITY_LOAD can't
-			// prove spawn-vs-reload, so rather than risk deleting an irreplaceable pet/villager we mark it
-			// KNOWN (durably spared) instead of stamping it as spawned-this-arm.
-			entity.addTag(KNOWN_TAG);
-			return;
-		}
-		// A genuinely fresh spawn under the current Matrix: loose loot + XP, mobs, projectiles, falling
-		// blocks — anything that came into being after the anchor and would otherwise linger across a rewind.
-		entity.addTag(currentTag);
+		// Untagged while armed = arrived by a non-spawn path: it existed before this Matrix. Mark it KNOWN.
+		entity.addTag(KNOWN_TAG);
 	}
 
 	/** True if the entity carries a spawn tag from a DIFFERENT armed window than the current one. */
@@ -230,12 +287,18 @@ public final class SpawnJournal {
 				if (entity.entityTags().contains(KNOWN_TAG)) {
 					continue; // pre-dates the Matrix — never sweep it, even if it carries a stale spawn tag
 				}
-				if (isProtectedFromSweep(entity)) {
-					continue; // tamed/named/persistent — never destroy it even if it was mis-stamped as spawned
+				if (!entity.entityTags().contains(currentTag)) {
+					continue; // not spawned under THIS Matrix (a prior Matrix's nonce is inert)
 				}
-				if (entity.entityTags().contains(currentTag)) {
-					doomed.add(entity); // spawned-since under THIS Matrix (a prior Matrix's nonce is ignored)
+				// The tag is stamped on the PROVABLE spawn path (the addFreshEntity mixin), so by default it
+				// outranks the protected-entity shield: a mid-window mob that picked up your dropped gear
+				// (persistence-required), or was named/tamed after it spawned, still never existed at the
+				// anchor — sweep it. This is what stopped "some mob came from who knows where and survives
+				// every loop". pruneProtectedSpawns=off restores the old conservative spare.
+				if (!pruneProtectedPolicy && isProtectedFromSweep(entity)) {
+					continue;
 				}
+				doomed.add(entity);
 			}
 			for (Entity entity : doomed) {
 				entity.discard();

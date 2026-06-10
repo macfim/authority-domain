@@ -211,6 +211,15 @@ public final class DomainConfig {
 	 * by your Matrix doesn't pile up across redos. Tags entities on spawn, sweeps the tagged ones.
 	 */
 	public boolean pruneSpawnedEntities = true;
+	/**
+	 * Trust the spawn-path tag over the protected-entity shield: an entity PROVABLY spawned while armed
+	 * (stamped by the {@code ServerLevel.addFreshEntity} mixin — the path only genuine spawns take, never
+	 * chunk reloads) is removed on a loop even if it has since picked up dropped gear (which makes a mob
+	 * persistence-required), been named, or been tamed. This is what stops a mid-fight spawn from squatting
+	 * in the Domain across every redo. Off = the old conservative behaviour (such entities are spared and
+	 * accumulate). Latched at {@code /matrix set}.
+	 */
+	public boolean pruneProtectedSpawns = true;
 
 	// --- Feedback / immersion ---
 	public boolean rememberDeathCause = true;

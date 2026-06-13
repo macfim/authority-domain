@@ -137,8 +137,13 @@ final class DomainRenderer {
 		if (cfg.loopCueHeartbeat) {
 			pitch = (float) Math.max(0.35, 0.85 - burden * 0.05);
 		}
+		// The mod's own rewind event (resource-pack overridable — drop in the Return-by-Death sting)
+		// or the legacy enderman whoosh; either way the burden-sunk pitch applies.
+		net.minecraft.sounds.SoundEvent whoosh = cfg.loopCueCustom
+				? com.authority.domain.ModSounds.REWIND
+				: net.minecraft.sounds.SoundEvents.ENDERMAN_TELEPORT;
 		level.playSound(null, player.getX(), player.getY(), player.getZ(),
-				net.minecraft.sounds.SoundEvents.ENDERMAN_TELEPORT, net.minecraft.sounds.SoundSource.PLAYERS,
+				whoosh, net.minecraft.sounds.SoundSource.PLAYERS,
 				0.7F, pitch);
 		if (cfg.loopCueHeartbeat && burden >= Math.max(1, cfg.tollDarknessAfterLoops)) {
 			// A slow heart under the dread once the burden is heavy.

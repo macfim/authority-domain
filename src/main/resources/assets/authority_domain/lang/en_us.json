@@ -13,6 +13,7 @@
 	"authority_domain.radius": "§dRadius §f%s",
 	"authority_domain.loops": "§5Loop §f%1$s §8· §7Burden §f%2$s",
 	"authority_domain.read.tier_up": "§dRead↑ §f%1$s §7→ %2$s",
+	"subtitles.authority_domain.rewind": "The world rewinds",
 
 	"authority_domain.preset.applied": "§dPreset §f%s",
 	"authority_domain.preset.unknown": "§cUnknown preset '%s' — easy/lore/hardcore",

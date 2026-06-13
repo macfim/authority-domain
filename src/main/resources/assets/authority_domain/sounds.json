@@ -1,0 +1,11 @@
+{
+	"rewind": {
+		"subtitle": "subtitles.authority_domain.rewind",
+		"sounds": [
+			{
+				"name": "minecraft:block.respawn_anchor.deplete",
+				"type": "event"
+			}
+		]
+	}
+}

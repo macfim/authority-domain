@@ -46,6 +46,7 @@ public class AuthorityDomain implements ModInitializer {
 		LOGGER.info("[Authority: Domain] Initializing - the Domain stirs.");
 
 		DomainConfig.load();
+		ModSounds.init();
 		SNAPSHOTS.initRadiusFromConfig();
 
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->

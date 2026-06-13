@@ -230,6 +230,8 @@ public final class DomainConfig {
 	public boolean loopCue = true;
 	/** Let the loop cue's pitch descend as the burden climbs, so each return feels heavier. */
 	public boolean loopCueHeartbeat = true;
+	/** Loop cue plays the mod's own rewind sound event (resource-pack overridable) instead of the enderman whoosh. */
+	public boolean loopCueCustom = true;
 	/** Immersive "spoken word" flavour text on /matrix set and the loop whisper. */
 	public boolean flavorText = true;
 	/**

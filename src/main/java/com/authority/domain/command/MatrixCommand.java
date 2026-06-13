@@ -229,6 +229,7 @@ public final class MatrixCommand {
 				case "warndistance" -> c.boundaryWarnDistance = Math.max(0, Math.min(256, Integer.parseInt(value)));
 				case "loopcue" -> c.loopCue = parseBool(value);
 				case "loopcueheartbeat" -> c.loopCueHeartbeat = parseBool(value);
+				case "loopcuecustom" -> c.loopCueCustom = parseBool(value);
 				case "flavortext" -> c.flavorText = parseBool(value);
 				case "finalreturn" -> c.finalReturnText = parseBool(value);
 				case "flushonloop" -> c.flushOnLoop = parseBool(value);
@@ -309,6 +310,7 @@ public final class MatrixCommand {
 				+ " §7collapseOnJournalFull=§f" + c.collapseMatrixOnJournalFull + "\n"
 				+ "§7 boundary=§f" + c.boundaryParticles + " §7warnDistance=§f" + c.boundaryWarnDistance
 				+ " §7loopCue=§f" + c.loopCue + " §7loopCueHeartbeat=§f" + c.loopCueHeartbeat
+				+ " §7loopCueCustom=§f" + c.loopCueCustom
 				+ " §7flavorText=§f" + c.flavorText + " §7deathMemory=§f" + c.rememberDeathCause
 				+ " §7finalReturn=§f" + c.finalReturnText + " §7flushOnLoop=§f" + c.flushOnLoop + "\n"
 				+ "§7 showLoopCount=§f" + c.showLoopCount + " §7rewindAdvancements=§f" + c.rewindAdvancements

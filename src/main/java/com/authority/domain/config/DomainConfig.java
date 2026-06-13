@@ -99,6 +99,39 @@ public final class DomainConfig {
 	/** Hard ceiling on the toll effect amplifier produced by {@link #tollIntensifyEvery} (0..4). */
 	public int tollMaxAmplifier = 2;
 
+	// --- The Aggressor side: when your resolve breaks, the Domain turns on your tormentor ---
+	/**
+	 * Master switch for the canon "Aggressor" side of the Authority (Re:Zero Arc 9): when your mental burden
+	 * climbs past {@link #aggressorBurdenThreshold} — broken resolve — the loop's toll INVERTS onto the foe that
+	 * keeps forcing it. That creature accrues mind-fracture each loop instead of you taking the toll, until its
+	 * mind shatters and it is left a vacant, permanently-incapacitated husk. The dark mirror of Enemy Read.
+	 */
+	public boolean aggressorSide = true;
+	/**
+	 * Burden at which the side flips to Aggressor — the "broken resolve" point. Sits past the dread threshold by
+	 * default (the very top of the burden curve): you endure disorientation, then dread, and only when the weight
+	 * is crushing does the Authority bug out and turn on your tormentor.
+	 */
+	public int aggressorBurdenThreshold = 60;
+	/** Mind-fracture a foe accrues each loop while the Aggressor side is active. */
+	public double aggressorFracturePerLoop = 1.0;
+	/** Fracture at which a foe's mind shatters for good (it becomes a permanent, incapacitated husk). */
+	public double aggressorFractureToShatter = 8.0;
+	/** How fast a foe's fracture eases in real time (units/min) when you stop looping on it; a shattered mind never recovers. */
+	public double aggressorFractureDecayPerMinute = 2.0;
+	/**
+	 * While the Aggressor side is active, your mind rests: the burden stops climbing (no toll on you) as the foe
+	 * pays instead — the canon inversion. Off = the harsher "you still pay too" mode: you take the normal toll
+	 * AND the foe accrues fracture.
+	 */
+	public boolean aggressorReliefWhileActive = true;
+	/** Extra burden eased per Aggressor loop while you have respite (0 = just stop climbing; >0 = the mind actively heals). */
+	public double aggressorBurdenEasePerLoop = 0.0;
+	/** Canon "ineffective against the already-insane": exempt bosses (Ender Dragon, Wither, Warden, Elder Guardian). */
+	public boolean aggressorImmuneBosses = true;
+	/** Particle/glow/sound feedback as a foe's mind frays and shatters. */
+	public boolean aggressorCues = true;
+
 	// --- A harder world: more mobs to fight (the loop refights whatever you anchor on) ---
 	/** Spawn extra hostiles near you in dark spots as you explore, so dangerous groups actually form. */
 	public boolean denserSpawns = true;

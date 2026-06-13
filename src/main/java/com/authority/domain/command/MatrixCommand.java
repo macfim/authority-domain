@@ -151,6 +151,8 @@ public final class MatrixCommand {
 				c.denserSpawns = false;
 				c.strongerMobs = false;
 				c.burdenRecoverPerMinute = 3.0;
+				// No pressure means no broken resolve — the Aggressor side stays dormant (it needs the toll anyway).
+				c.aggressorSide = false;
 				// Learning is generous and lingers: knowledge fades slowly so a fight stays "solved" a while.
 				c.enemyRead = true;
 				c.enemyReadDecayPerMinute = 3.0;
@@ -165,6 +167,10 @@ public final class MatrixCommand {
 				c.xpTollLevels = 0;
 				c.tollIntensifyEvery = 15;
 				c.tollMaxAmplifier = 2;
+				// At the very top of the burden curve (past dread), resolve breaks and the Domain turns on the foe.
+				c.aggressorSide = true;
+				c.aggressorBurdenThreshold = 60;
+				c.aggressorReliefWhileActive = true;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 1;
@@ -183,6 +189,10 @@ public final class MatrixCommand {
 				c.xpTollLevels = 2;
 				c.tollIntensifyEvery = 10;
 				c.tollMaxAmplifier = 2;
+				// Relentless pressure breaks resolve sooner — the Aggressor side flips earlier in a hardcore run.
+				c.aggressorSide = true;
+				c.aggressorBurdenThreshold = 40;
+				c.aggressorReliefWhileActive = true;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 3;
@@ -215,6 +225,15 @@ public final class MatrixCommand {
 				case "accessibletoll" -> c.accessibleToll = parseBool(value);
 				case "tollintensify" -> c.tollIntensifyEvery = Math.max(0, Integer.parseInt(value));
 				case "tollmaxamp" -> c.tollMaxAmplifier = Math.max(0, Math.min(4, Integer.parseInt(value)));
+				case "aggressor" -> c.aggressorSide = parseBool(value);
+				case "aggressorthreshold" -> c.aggressorBurdenThreshold = Math.max(1, Math.min(1_000_000, Integer.parseInt(value)));
+				case "aggressorgain" -> c.aggressorFracturePerLoop = Math.max(0.0, parseFinite(value));
+				case "aggressorshatter" -> c.aggressorFractureToShatter = Math.max(0.5, parseFinite(value));
+				case "aggressordecay" -> c.aggressorFractureDecayPerMinute = Math.max(0.0, parseFinite(value));
+				case "aggressorrelief" -> c.aggressorReliefWhileActive = parseBool(value);
+				case "aggressorease" -> c.aggressorBurdenEasePerLoop = Math.max(0.0, parseFinite(value));
+				case "aggressorbosses" -> c.aggressorImmuneBosses = parseBool(value);
+				case "aggressorcues" -> c.aggressorCues = parseBool(value);
 				case "dimtravel" -> c.allowDimensionTravel = parseBool(value);
 				case "rewindtime" -> c.rewindTime = parseBool(value);
 				case "rewindweather" -> c.rewindWeather = parseBool(value);
@@ -301,6 +320,11 @@ public final class MatrixCommand {
 				+ " §7burdenRecover=§f" + c.burdenRecoverPerMinute + " §7xpToll=§f" + c.xpTollLevels
 				+ " §7accessibleToll=§f" + c.accessibleToll
 				+ " §7tollIntensify=§f" + c.tollIntensifyEvery + " §7tollMaxAmp=§f" + c.tollMaxAmplifier + "\n"
+				+ "§7 aggressor=§f" + c.aggressorSide + " §7aggressorThreshold=§f" + c.aggressorBurdenThreshold
+				+ " §7aggressorGain=§f" + c.aggressorFracturePerLoop + " §7aggressorShatter=§f" + c.aggressorFractureToShatter
+				+ " §7aggressorDecay=§f" + c.aggressorFractureDecayPerMinute + " §7aggressorRelief=§f" + c.aggressorReliefWhileActive
+				+ " §7aggressorEase=§f" + c.aggressorBurdenEasePerLoop + " §7aggressorBosses=§f" + c.aggressorImmuneBosses
+				+ " §7aggressorCues=§f" + c.aggressorCues + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather
 				+ "§7,§fentities=" + c.rewindEntities + "§7,§fcontainers=" + c.rewindContainers

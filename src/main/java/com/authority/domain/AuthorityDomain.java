@@ -1,5 +1,7 @@
 package com.authority.domain;
 
+import com.authority.domain.aggressor.AggressorManager;
+import com.authority.domain.aggressor.AggressorStore;
 import com.authority.domain.command.MatrixCommand;
 import com.authority.domain.config.DomainConfig;
 import com.authority.domain.enemyread.EnemyReadManager;
@@ -40,6 +42,13 @@ public class AuthorityDomain implements ModInitializer {
 	 * combat events, the tick loop and the command all share it.
 	 */
 	public static final EnemyReadManager ENEMY_READ = new EnemyReadManager();
+
+	/**
+	 * The canon "Aggressor" side of the Authority: when burden breaks your resolve, the loop's toll inverts onto
+	 * the foe's mind (per-foe fracture, surviving the rewind, until it shatters into a vacant husk). The dark
+	 * mirror of {@link #ENEMY_READ}. Static so the death hook, the loop restore, and the tick loop all share it.
+	 */
+	public static final AggressorManager AGGRESSOR = new AggressorManager();
 
 	@Override
 	public void onInitialize() {
@@ -145,6 +154,7 @@ public class AuthorityDomain implements ModInitializer {
 						if (!published) {
 							SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
 							ENEMY_READ.tick(player); // telegraphs + threat priority; runs with or without a Matrix
+							AGGRESSOR.tick(player); // re-assert any nearby shattered husk a loop restored whole
 						}
 					}
 				} catch (Exception ex) {
@@ -155,6 +165,7 @@ public class AuthorityDomain implements ModInitializer {
 			}
 			SNAPSHOTS.tickPersistence(server);
 			ENEMY_READ.tickPersistence(server); // decay the fast read + periodic save
+			AGGRESSOR.tickPersistence(server); // decay foe fracture + periodic save (shattered minds never recover)
 		});
 
 		// Persistence: load any saved Matrix on world start, flush on stop so it survives relog.
@@ -164,6 +175,9 @@ public class AuthorityDomain implements ModInitializer {
 			// Enemy Read lives in its own SavedData so it can never disturb the Matrix store's codec.
 			EnemyReadStore readStore = server.overworld().getDataStorage().computeIfAbsent(EnemyReadStore.TYPE);
 			ENEMY_READ.bind(readStore);
+			// The Aggressor side likewise lives in its own SavedData (foe fracture + shattered minds).
+			AggressorStore aggStore = server.overworld().getDataStorage().computeIfAbsent(AggressorStore.TYPE);
+			AGGRESSOR.bind(aggStore);
 		});
 		// On join (single-player), adopt an orphaned saved Matrix for the current player, so it
 		// survives a FULL game restart even if the player's UUID changed between launches.
@@ -172,6 +186,7 @@ public class AuthorityDomain implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
 			SNAPSHOTS.flush(server.registryAccess());
 			ENEMY_READ.flush();
+			AGGRESSOR.flush();
 		});
 	}
 }

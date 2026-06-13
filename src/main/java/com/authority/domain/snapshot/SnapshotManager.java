@@ -29,6 +29,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -197,15 +200,24 @@ public final class SnapshotManager {
 		return false;
 	}
 
-	/** Remember what killed the player, to whisper it back on the next loop. */
+	/**
+	 * Remember what killed the player — both the death message (to whisper back next loop) and WHO dealt it
+	 * (the canon "Aggressor"), so a high-burden return can invert the toll onto that foe's mind. The killer is
+	 * captured regardless of the {@code rememberDeathCause} flavour toggle: the two are independent.
+	 */
 	public void rememberDeath(ServerPlayer player, DamageSource source) {
-		if (!DomainConfig.get().rememberDeathCause) {
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
 			return;
 		}
-		Matrix m = matrices.get(player.getUUID());
-		if (m != null) {
+		if (DomainConfig.get().rememberDeathCause) {
 			m.lastDeath = source.getLocalizedDeathMessage(player);
 		}
+		// Only a living, non-player killer can be made the Aggressor (the projectile's shooter, not the arrow).
+		Entity killer = source.getEntity();
+		m.lastKillerUuid = (killer instanceof LivingEntity living && !(killer instanceof Player))
+				? living.getUUID()
+				: null;
 	}
 
 	public int getRadius() {
@@ -519,13 +531,46 @@ public final class SnapshotManager {
 			AuthorityDomain.LOGGER.error("[Authority: Domain] Player restore failed.", ex);
 		}
 
-		// Tally this return, add a death's weight to the mental burden, then exact the price.
+		// Tally this return, then exact the price — unless the Authority's initiative has inverted.
 		m.loops += 1;
-		// Only accrue burden while the toll is active. Otherwise a long toll-off grind (e.g. the 'easy'
-		// preset) would silently bank hundreds of burden that slam in as a max-strength cliff the instant
-		// the toll is re-enabled — with the toll off, the mental weight simply isn't building.
-		double load = cfg.rewindToll ? burden.merge(id, 1.0, Double::sum) : burden.getOrDefault(id, 0.0);
-		applyRewindToll(player, load);
+
+		// The canon Aggressor side: once your burden crosses the breaking point (broken resolve), the loop's
+		// mental toll lands on the foe that forced it — its mind takes the fracture instead of yours. tryInflict
+		// resolves the killer and returns true only if it found a valid, non-immune tormentor to take the toll.
+		double currentLoad = burden.getOrDefault(id, 0.0);
+		boolean redirected = false;
+		if (cfg.aggressorSide && cfg.rewindToll && m.lastKillerUuid != null
+				&& currentLoad >= Math.max(1, cfg.aggressorBurdenThreshold)) {
+			redirected = AuthorityDomain.AGGRESSOR.tryInflict(player, anchorLevel, m.lastKillerUuid, currentLoad);
+		}
+
+		double load;
+		if (redirected && cfg.aggressorReliefWhileActive) {
+			// Respite: the foe pays, so your mind rests — the burden stops climbing (and optionally eases a touch).
+			load = currentLoad;
+			double ease = Math.max(0.0, cfg.aggressorBurdenEasePerLoop);
+			if (ease > 0.0) {
+				load = Math.max(0.0, currentLoad - ease);
+				if (load <= 0.0) {
+					burden.remove(id);
+				} else {
+					burden.put(id, load);
+				}
+			}
+		} else {
+			// No inversion (or the harsher "you still pay too" mode): take the toll as normal. Only accrue burden
+			// while the toll is active — otherwise a long toll-off grind (e.g. the 'easy' preset) would silently
+			// bank hundreds of burden that slam in as a max-strength cliff the instant the toll is re-enabled.
+			load = cfg.rewindToll ? burden.merge(id, 1.0, Double::sum) : burden.getOrDefault(id, 0.0);
+			applyRewindToll(player, load);
+		}
+
+		// Announce the moment the Authority turns — once per Matrix (the latch survives burden oscillating
+		// around the threshold, so the line never spams; a fresh /matrix set re-arms it).
+		if (redirected && !m.aggressorAnnounced && cfg.flavorText) {
+			player.sendSystemMessage(Component.translatable("authority_domain.aggressor.flip"));
+			m.aggressorAnnounced = true;
+		}
 		if (cfg.xpTollLevels > 0) {
 			player.giveExperienceLevels(-cfg.xpTollLevels);
 			// PlayerSnapshot.restore already sent the (pre-toll) XP packet and giveExperienceLevels sends
@@ -675,6 +720,16 @@ public final class SnapshotManager {
 			sb.append("\n §7anchor is in another world: §f").append(snap.dimension.identifier());
 		}
 		sb.append(String.format("\n §7loops §f%d §7· burden §f%.1f", m.loops, load));
+		// The Aggressor side: whether your resolve has broken (burden past the threshold) so the next return's
+		// toll would invert onto your tormentor instead of you.
+		DomainConfig cfg = DomainConfig.get();
+		if (cfg.aggressorSide && cfg.rewindToll) {
+			boolean turned = load >= Math.max(1, cfg.aggressorBurdenThreshold);
+			sb.append(turned
+					? String.format("\n §5Aggressor §7— resolve broken (§f%.1f§7/§f%d§7): a return now breaks your tormentor's mind",
+							load, cfg.aggressorBurdenThreshold)
+					: String.format("\n §7Aggressor §8— dormant (turns at burden §f%d§8)", cfg.aggressorBurdenThreshold));
+		}
 		sb.append("\n §7layers: ")
 				.append(layerTag("entities", m.entities != null)).append(' ')
 				.append(layerTag("containers", m.containers != null)).append(' ')

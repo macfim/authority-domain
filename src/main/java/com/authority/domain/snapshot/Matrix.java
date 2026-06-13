@@ -2,6 +2,7 @@ package com.authority.domain.snapshot;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.UUID;
 
 import com.authority.domain.world.WorldStateSnapshot;
 
@@ -35,6 +36,19 @@ final class Matrix {
 
 	/** Last death cause, kept for the loop-memory log. Null until a death. */
 	Component lastDeath;
+
+	/**
+	 * UUID of the creature that last killed the player — the canon "Aggressor" — so a high-burden return can
+	 * invert the toll onto its mind instead of yours. Null when the killer wasn't a living, non-player creature.
+	 * Transient on purpose: a loop replayed after a crash simply applies the normal toll that one time.
+	 */
+	UUID lastKillerUuid;
+
+	/**
+	 * Latch so the "the Authority turns" line fires once for this Matrix, not on every loop (and not repeatedly
+	 * if burden oscillates around the Aggressor threshold). Reset by re-anchoring a fresh Matrix. Transient.
+	 */
+	boolean aggressorAnnounced;
 
 	/** Remaining ticks to render the full Domain outline for (set by /matrix show). */
 	int showTicks;

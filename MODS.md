@@ -1,6 +1,14 @@
 # Hardcore survival mod reference — Authority + Performance profile
 
-**🔒 LOCKED 2026-06-13** — the pack is final at **99 jars**; exact versions + SHA-512 of every jar are frozen in [modpack.lock.json](modpack.lock.json). Check for drift by re-hashing against it; any future change should update both files.
+**🔒 LOCKED 2026-06-13 — current active set: 20 jars (lean purist build).** Exact versions + SHA-512 of every active jar are frozen in [modpack.lock.json](modpack.lock.json). The player pared the big pack down to:
+- **Core:** Authority: Domain (time-loop) + Fabric API + Sodium, Sodium Extra, Lithium, FerriteCore, EntityCulling, ImmediatelyFast, EMF, ETF (performance) + Iris (shaders, running the light **Miniature** pack) + Mod Menu (+ placeholder-api).
+- **QoL — info/UI only (no gameplay change, no new items):** AppleSkin, LambDynamicLights, Mouse Tweaks, Shulker Box Tooltip.
+- **Sound:** Sound Physics Remastered, Presence Footsteps, Chat Heads.
+
+**Player's rule going forward: NO gameplay-automation mods (veinminer/autotool/auto-harvest), NO new-item mods, and add ONLY what's explicitly named.** The other ~100 jars from the full pack sit in `.minecraft/mods-disabled/` — restore any by moving the jar back to `mods/`. Loader note: 0.19.2 is active; the 0.19.3 update is installed but only applies after a full launcher restart, so new mods must accept 0.19.2.
+
+---
+*Everything below documents the original full 99-jar pack (now archived) for reference and cherry-picking.*
 
 Research: **2026-06-12/13** · Target: **MC 26.1.2 / Fabric Loader 0.19.2 / Java 25** · Verified via Modrinth API + bytecode scans + full-source audits. Pack: **99 jars** (3 install waves, then trimmed by play-testing). Stashed-not-deleted mods live in `.minecraft/mods-disabled/`.
 

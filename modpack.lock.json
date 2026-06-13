@@ -51,7 +51,7 @@
                      "file":  "authority-domain-0.1.0.jar",
                      "id":  "authority_domain",
                      "version":  "0.1.0",
-                     "sha512":  "7cf33ce5eb3b5659c09bf4da06eceb7327a7db69a27790c0834a3d1213a2ac8f5153baa7ac3a7e89d0ed03033d76b6de88ecc537ab3d6ca6891d540784bd6a55",
+                     "sha512":  "b16f47d1992a06db1e35246b635f237c9948239549d30c8af1066f8a01fdb0a0943facffcad8f22cdfea90ffa5556bc8fdb7adac6683997d5becf58b70c533c8",
                      "source":  "pre-existing or ad-hoc download (no session manifest entry)"
                  },
                  {

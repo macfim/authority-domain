@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
 import com.authority.domain.journal.SpawnJournal;
+import com.authority.domain.util.EntityRemoval;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -208,7 +209,10 @@ public final class EntitySnapshot {
 		for (UUID id : toRemove) {
 			Entity e = level.getEntityInAnyDimension(id);
 			if (e != null && !(e instanceof Player) && !e.isRemoved()) {
-				e.discard();
+				// discardWithoutDrops, not discard(): discarding a chest boat / chest minecart we're about to
+				// re-add from set-time NBT would otherwise dump its inventory as item entities that survive the
+				// loop (they spawn after the spawn-sweep, under the restoring guard, so nothing catches them).
+				EntityRemoval.discardWithoutDrops(e);
 			}
 		}
 
@@ -218,7 +222,7 @@ public final class EntitySnapshot {
 				AuthorityDomain.LOGGER.warn(
 						"[Authority: Domain] Refused to re-add entity stack {} (UUID still present?)",
 						root.getUUID());
-				root.discard();
+				EntityRemoval.discardWithoutDrops(root); // a failed re-add must not scatter the rebuilt container's items
 			}
 		}
 	}

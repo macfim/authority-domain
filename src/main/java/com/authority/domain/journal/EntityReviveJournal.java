@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import com.authority.domain.AuthorityDomain;
 import com.authority.domain.config.DomainConfig;
+import com.authority.domain.util.EntityRemoval;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -188,7 +189,9 @@ public final class EntityReviveJournal {
 			for (UUID member : dead.stackUuids()) {
 				Entity existing = level.getEntityInAnyDimension(member);
 				if (existing != null && !(existing instanceof Player) && !existing.isRemoved()) {
-					existing.discard();
+					// Drop-free: discarding a lingering chest boat / chest minecart here would scatter its
+					// items, duplicating them against the stack we're about to revive with the same contents.
+					EntityRemoval.discardWithoutDrops(existing);
 				}
 			}
 			try (ProblemReporter.ScopedCollector reporter =
@@ -210,7 +213,7 @@ public final class EntityReviveJournal {
 						// loop's pacify pass spares its (load-restored) anger. A failed add adds nothing.
 						handled.addAll(dead.stackUuids());
 					} else {
-						created.discard();
+						EntityRemoval.discardWithoutDrops(created); // a failed re-add must not scatter the rebuilt container
 					}
 				}
 			} catch (Exception ex) {

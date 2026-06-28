@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.authority.domain.config.DomainConfig;
+import com.authority.domain.util.EntityRemoval;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -301,7 +302,9 @@ public final class SpawnJournal {
 				doomed.add(entity);
 			}
 			for (Entity entity : doomed) {
-				entity.discard();
+				// Drop-free: a chest boat / chest minecart that spawned this arm is being un-spawned, so it must
+				// not scatter its inventory as item entities — those drops would persist past the loop as a dupe.
+				EntityRemoval.discardWithoutDrops(entity);
 			}
 		}
 	}

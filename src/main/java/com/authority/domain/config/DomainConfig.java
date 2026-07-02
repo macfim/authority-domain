@@ -236,7 +236,12 @@ public final class DomainConfig {
 	public boolean rewindEnchantmentSeed = true;
 	/** Rewind the respawn point (bed / charged anchor) to its set-time value, undoing a post-anchor sleep. */
 	public boolean rewindSpawnPoint = true;
-	/** Stop any raid that started during the loop when rewinding. */
+	/**
+	 * Rewind the raid near the anchor to its set-time state on a loop: anchoring mid-raid means every
+	 * redo refights it from that wave (bar, omen level and wave progress restored with the raiders),
+	 * while a raid that only began after the anchor is stopped — the undone timeline takes it along
+	 * (your restored Raid Omen lets you trigger it afresh).
+	 */
 	public boolean rewindRaids = true;
 	/**
 	 * On a loop, remove entities that came into being while armed — loot/XP dropped outside the cube

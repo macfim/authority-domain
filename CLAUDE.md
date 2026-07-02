@@ -64,9 +64,10 @@ hook, and the tick loop.
    This deferral is load-bearing: a creeper digs its crater *after* dealing lethal damage, so restoring
    immediately would miss block changes still pending in the same tick.
 3. **`restore()`** replays the snapshots in a **strict, non-negotiable order**:
-   `blocks → containers → entities (cube + revive journal) → time/weather → player`. Containers must come
-   after blocks (the host block must exist first); the order is documented in the 26.1 notes as a hard
-   requirement of the NBT round-trip.
+   `blocks → containers → raids → entities (cube + revive journal) → time/weather → player`. Containers
+   must come after blocks (the host block must exist first); the raid must be re-seated before the
+   entities (each rebuilt `Raider` rejoins its raid by saved `RaidId` during NBT load); the order is
+   documented in the 26.1 notes as a hard requirement of the NBT round-trip.
 4. Every tick a Matrix is armed, `tickBoundary()` enforces the **leash** (stray outside the cube →
    `clear()` collapses the Matrix), renders boundary/aura particles, and drives `/matrix show`.
 

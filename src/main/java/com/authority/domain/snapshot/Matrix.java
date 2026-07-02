@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.UUID;
 
+import com.authority.domain.world.RaidSnapshot;
 import com.authority.domain.world.WorldStateSnapshot;
 
 import net.minecraft.network.chat.Component;
@@ -23,6 +24,7 @@ final class Matrix {
 	ContainerSnapshot containers;
 	WorldStateSnapshot world;
 	AdvancementSnapshot advancements;
+	RaidSnapshot raids;
 
 	/** How many times this Matrix has looped back since it was anchored. */
 	int loops;

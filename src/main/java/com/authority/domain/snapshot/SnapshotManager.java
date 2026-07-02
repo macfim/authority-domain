@@ -14,6 +14,7 @@ import com.authority.domain.journal.BlockJournal;
 import com.authority.domain.journal.EntityReviveJournal;
 import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.persist.MatrixStore;
+import com.authority.domain.world.RaidSnapshot;
 import com.authority.domain.world.WorldStateSnapshot;
 
 import net.minecraft.core.BlockPos;
@@ -124,6 +125,11 @@ public final class SnapshotManager {
 		}
 		if (cfg.rewindAdvancements) {
 			m.advancements = AdvancementSnapshot.capture(player);
+		}
+		if (cfg.rewindRaids) {
+			// Capture the raid raging near the anchor (or that there is none), so a loop restores the
+			// raid to this moment — anchoring mid-raid means every redo refights it from this wave.
+			m.raids = RaidSnapshot.capture(level, player.blockPosition(), radius);
 		}
 		m.loops = 0; // a fresh anchor starts a fresh loop count
 		m.armId = nextArmId(); // a fresh, never-reused spawn-prune nonce so a prior Matrix's leaked tags are inert
@@ -393,9 +399,10 @@ public final class SnapshotManager {
 	}
 
 	/**
-	 * Loop back to the Matrix in strict order — world blocks/containers (every dimension), then
-	 * entities (cube + revive any creatures killed elsewhere), then time/weather, then the player.
-	 * Finally exact the price: the rewind toll, an optional XP toll, and a sensory cue.
+	 * Loop back to the Matrix in strict order — world blocks/containers (every dimension), then the
+	 * raid (re-seated before the raiders that rejoin it by id), then entities (cube + revive any
+	 * creatures killed elsewhere), then time/weather, then the player. Finally exact the price: the
+	 * rewind toll, an optional XP toll, and a sensory cue.
 	 *
 	 * <p>Each world-state phase is isolated: if one layer throws (corrupt NBT, an unloaded dimension),
 	 * it is logged and the rest of the sequence still runs, so the player is ALWAYS returned to a
@@ -428,6 +435,22 @@ public final class SnapshotManager {
 				m.containers.restore(anchorLevel); // after blocks: the host containers exist again
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Container restore failed; continuing the loop.", ex);
+			}
+		}
+		// Rewind the raid BEFORE the entity layer: the set-time raid must sit in the live raid table
+		// under its original id when the raiders are re-added, because each rebuilt Raider rejoins its
+		// raid by saved RaidId during NBT load. A raid that only began inside the undone timeline is
+		// stopped instead; Matrices saved before this layer existed fall back to that stop-only rule.
+		if (cfg.rewindRaids) {
+			try {
+				BlockPos anchorPos = BlockPos.containing(snap.x, snap.y, snap.z);
+				if (m.raids != null) {
+					m.raids.restore(anchorLevel, anchorPos, snap.radius);
+				} else {
+					RaidSnapshot.stopNearbyRaid(anchorLevel, anchorPos, snap.radius);
+				}
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Raid restore failed; continuing the loop.", ex);
 			}
 		}
 		// Sweep entities that came into being while armed (loot/XP/mobs spawned outside the cube) BEFORE
@@ -496,24 +519,6 @@ public final class SnapshotManager {
 				m.world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Time/weather restore failed; continuing the loop.", ex);
-			}
-		}
-		// Stop any raid raging near the anchor — looping back to a time before it started, it shouldn't
-		// still be active. Raids has no public iterator over all raids in 26.1, so we clear the one
-		// centered near the Domain (the realistic case: you triggered it where you set the Matrix).
-		if (cfg.rewindRaids) {
-			try {
-				BlockPos anchorPos = BlockPos.containing(snap.x, snap.y, snap.z);
-				// Scale the search with the Domain: a fixed 144 misses a raid raging at the far edge of a
-				// large-radius (up to 256) Domain, leaving an orphaned wave-spawning raid after the rewind.
-				int raidRange = Math.max(144, snap.radius + 32);
-				net.minecraft.world.entity.raid.Raid raid =
-						anchorLevel.getRaids().getNearbyRaid(anchorPos, raidRange * raidRange);
-				if (raid != null && raid.isActive()) {
-					raid.stop();
-				}
-			} catch (Exception ex) {
-				AuthorityDomain.LOGGER.error("[Authority: Domain] Raid reset failed; continuing the loop.", ex);
 			}
 		}
 		if (cfg.rewindAdvancements && m.advancements != null) {
@@ -734,7 +739,8 @@ public final class SnapshotManager {
 				.append(layerTag("entities", m.entities != null)).append(' ')
 				.append(layerTag("containers", m.containers != null)).append(' ')
 				.append(layerTag("world", m.world != null)).append(' ')
-				.append(layerTag("advancements", m.advancements != null));
+				.append(layerTag("advancements", m.advancements != null)).append(' ')
+				.append(layerTag("raid", m.raids != null));
 		if (m.containers != null) {
 			// Only block-entities in chunks LOADED at set-time were captured; on a large-radius Domain the
 			// far edge may have been unloaded, so surface the count rather than implying full coverage.
@@ -893,6 +899,13 @@ public final class SnapshotManager {
 					AuthorityDomain.LOGGER.error("[Authority: Domain] Advancement layer for Matrix {} dropped (corrupt).", id, ex);
 				}
 			}
+			if (!md.raids().isEmpty()) {
+				try {
+					m.raids = RaidSnapshot.fromTag(provider, md.raids());
+				} catch (Exception ex) {
+					AuthorityDomain.LOGGER.error("[Authority: Domain] Raid layer for Matrix {} dropped (corrupt).", id, ex);
+				}
+			}
 			m.loops = md.loops();
 			m.armId = md.armId();
 			m.pendingLoop = md.pendingLoop(); // a death scheduled pre-crash replays on the next tick after join
@@ -944,6 +957,7 @@ public final class SnapshotManager {
 					m.containers != null ? m.containers.toTag(provider) : new CompoundTag(),
 					burden.getOrDefault(id, 0.0),
 					m.advancements != null ? m.advancements.toTag(provider) : new CompoundTag(),
+					m.raids != null ? m.raids.toTag(provider) : new CompoundTag(),
 					m.armId,
 					m.pendingLoop,
 					MatrixStore.CURRENT_SCHEMA));
@@ -959,8 +973,8 @@ public final class SnapshotManager {
 				continue; // matrix'd players are already written above; nothing to persist for zeroed burden
 			}
 			list.add(new MatrixStore.MatrixData(id, new CompoundTag(), new CompoundTag(), new CompoundTag(),
-					new CompoundTag(), 0, new CompoundTag(), load, new CompoundTag(), 0L, false,
-					MatrixStore.CURRENT_SCHEMA));
+					new CompoundTag(), 0, new CompoundTag(), load, new CompoundTag(), new CompoundTag(), 0L,
+					false, MatrixStore.CURRENT_SCHEMA));
 		}
 		store.set(list);
 	}

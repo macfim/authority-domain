@@ -33,7 +33,7 @@ public final class MatrixStore extends SavedData {
 	/** One player's serialized Matrix: the snapshot tags + loop count + mental burden + owning UUID. */
 	public record MatrixData(UUID owner, CompoundTag player, CompoundTag entities, CompoundTag world,
 			CompoundTag journal, int loops, CompoundTag containers, double burden, CompoundTag advancements,
-			long armId, boolean pendingLoop, int schemaVersion) {
+			CompoundTag raids, long armId, boolean pendingLoop, int schemaVersion) {
 		static final Codec<MatrixData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				UUIDUtil.STRING_CODEC.fieldOf("owner").forGetter(MatrixData::owner),
 				// "player" stays required: a Matrix with no player anchor is meaningless, so a missing
@@ -50,6 +50,7 @@ public final class MatrixStore extends SavedData {
 				CompoundTag.CODEC.optionalFieldOf("containers", new CompoundTag()).forGetter(MatrixData::containers),
 				Codec.DOUBLE.optionalFieldOf("burden", 0.0).forGetter(MatrixData::burden),
 				CompoundTag.CODEC.optionalFieldOf("advancements", new CompoundTag()).forGetter(MatrixData::advancements),
+				CompoundTag.CODEC.optionalFieldOf("raids", new CompoundTag()).forGetter(MatrixData::raids),
 				// The spawn-prune nonce; older saves (and pre-nonce ones) default to 0.
 				Codec.LONG.optionalFieldOf("armId", 0L).forGetter(MatrixData::armId),
 				// A loop scheduled by a death veto but not yet run (crash/quit between the veto and the

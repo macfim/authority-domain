@@ -131,6 +131,12 @@ public final class SnapshotManager {
 		// even when rewindRaids is off: the snapshot then just LATCHES "off" (restore no-ops), so a
 		// mid-window config toggle can't stop a pre-anchor raid this anchor never promised to rewind.
 		m.raids = RaidSnapshot.capture(level, player.blockPosition(), radius, cfg.rewindRaids);
+		if (m.raids.degraded()) {
+			// The raging raid resisted capture (encode failure): a loop will STOP it instead of rewinding
+			// it. Say so NOW — the player anchoring mid-raid is betting the fight on this snapshot, and a
+			// server-log warning alone would let them find out on their first death.
+			player.sendSystemMessage(Component.translatable("authority_domain.raid.capture_degraded"), true);
+		}
 		m.loops = 0; // a fresh anchor starts a fresh loop count
 		m.armId = nextArmId(); // a fresh, never-reused spawn-prune nonce so a prior Matrix's leaked tags are inert
 		burden.putIfAbsent(id, 0.0); // …but the mental burden carries over — only real time eases it
@@ -766,6 +772,12 @@ public final class SnapshotManager {
 				// The raid snapshot now always exists but LATCHES whether the layer was on at set — grey
 				// out a latched-off (or pre-layer) snapshot rather than painting it as active coverage.
 				.append(layerTag("raid", m.raids != null && m.raids.enabled()));
+		if (m.raids != null && m.raids.enabled() && m.raids.degraded()) {
+			// The layer shows green (it was on and will act) but its coverage is the stop-only fallback:
+			// the anchored raid resisted capture, so a loop ENDS it rather than rewinding it. Diagnose
+			// exists precisely to surface this kind of quiet degradation.
+			sb.append("\n §6raid capture degraded — a loop will STOP the anchored raid; re-set the Matrix to retry");
+		}
 		if (m.containers != null) {
 			// Only block-entities in chunks LOADED at set-time were captured; on a large-radius Domain the
 			// far edge may have been unloaded, so surface the count rather than implying full coverage.

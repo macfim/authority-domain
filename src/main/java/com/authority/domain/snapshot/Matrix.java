@@ -18,7 +18,11 @@ import net.minecraft.network.chat.Component;
  * (only real time eases it), so {@code SnapshotManager} keeps it in its own player-keyed map.
  */
 final class Matrix {
-	/** The snapshot layers. {@code player} is always present; the rest are null when their config is off. */
+	/**
+	 * The snapshot layers. {@code player} is always present; the others are null when their config was
+	 * off at capture — EXCEPT {@code raids}, which is always captured on a fresh set (it latches its own
+	 * config gate internally) and is null only for a Matrix loaded from a save that pre-dates the layer.
+	 */
 	PlayerSnapshot player;
 	EntitySnapshot entities;
 	ContainerSnapshot containers;

@@ -26,6 +26,7 @@
 	"authority_domain.boundary.strayed": "§cStrayed too far — Matrix lost",
 	"authority_domain.boundary.strain": "§5The Domain strains…",
 	"authority_domain.boundary.left_dimension": "§cLeft the world — Matrix lost",
+	"authority_domain.raid.capture_degraded": "§6The raid resists the Matrix — a loop will STOP it, not rewind it (re-set to retry)",
 	"authority_domain.journal_full": "§4Domain memory full — §c/matrix set§4 to renew",
 	"authority_domain.journal_full_collapsed": "§4Domain memory full — Matrix collapsed (§c/matrix set§4 to renew)",
 	"authority_domain.death.other_dimension": "§4Another world — Matrix lost",

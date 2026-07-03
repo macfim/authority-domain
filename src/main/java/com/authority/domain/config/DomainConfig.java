@@ -105,6 +105,11 @@ public final class DomainConfig {
 	 * climbs past {@link #aggressorBurdenThreshold} — broken resolve — the loop's toll INVERTS onto the foe that
 	 * keeps forcing it. That creature accrues mind-fracture each loop instead of you taking the toll, until its
 	 * mind shatters and it is left a vacant, permanently-incapacitated husk. The dark mirror of Enemy Read.
+	 *
+	 * <p>Requires {@link #rewindToll}: the accumulating burden is this side's fuel (burden only accrues while
+	 * the mental toll is on), so with the toll off resolve never breaks and the side never arms. Switching this
+	 * OFF makes the side fully dormant — fracture freezes and husks stop being enforced (a later loop restores
+	 * them whole) — while the shatter record is kept, so re-enabling restores their permanence.
 	 */
 	public boolean aggressorSide = true;
 	/**
@@ -123,7 +128,8 @@ public final class DomainConfig {
 	 * While the Aggressor side is active, your mind rests: the burden stops climbing and NO toll lands on you —
 	 * neither the mental one nor the XP toll — as the foe pays every price of the redo instead (the canon
 	 * inversion). Off = the harsher "you still pay too" mode: you take the normal toll (XP toll included) AND
-	 * the foe accrues fracture.
+	 * the foe accrues fracture. (The side only arms while {@link #rewindToll} is on — see
+	 * {@link #aggressorSide} — so an XP-only-toll setup never reaches this respite.)
 	 */
 	public boolean aggressorReliefWhileActive = true;
 	/** Extra burden eased per Aggressor loop while you have respite (0 = just stop climbing; >0 = the mind actively heals). */

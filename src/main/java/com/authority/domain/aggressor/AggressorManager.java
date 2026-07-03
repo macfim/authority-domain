@@ -1,8 +1,10 @@
 package com.authority.domain.aggressor;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -241,6 +243,13 @@ public final class AggressorManager {
 		if (broken.isEmpty() || anyLevel == null) {
 			return;
 		}
+		// Honour the master switch (the hard config convention: every behaviour can be switched off
+		// without recompiling): with aggressorSide off the side is fully DORMANT — husks stop being
+		// enforced, so the next loop's entity restore effectively frees them — while the broken record
+		// itself is kept frozen (like fracture decay), so re-enabling restores their permanence.
+		if (!DomainConfig.get().aggressorSide) {
+			return;
+		}
 		for (String key : broken) {
 			UUID id;
 			try {
@@ -269,6 +278,9 @@ public final class AggressorManager {
 			return;
 		}
 		DomainConfig cfg = DomainConfig.get();
+		if (!cfg.aggressorSide) {
+			return; // master switch off = fully dormant (see reassertBroken) — the broken record stays frozen
+		}
 		ServerLevel level = player.level();
 		double range = Math.max(4, cfg.enemyReadScanRange); // shares Enemy Read's "foe scan range" knob
 		AABB box = player.getBoundingBox().inflate(range);
@@ -333,12 +345,22 @@ public final class AggressorManager {
 				fracture.put(key, v);
 			}
 		}
+		// Rebuild the shatter ORDER, not just the membership: CompoundTag's backing map is hash-ordered,
+		// so iterating br.keySet() directly would reload the husks in arbitrary order — and the FIFO
+		// eviction at MAX_BROKEN would then discard an ARBITRARY husk (possibly the newest, still-active
+		// one) instead of the oldest. Each key's double value is its insertion index (see save); legacy
+		// saves wrote 1.0 for all, and the stable sort keeps their (already arbitrary) order unchanged.
 		CompoundTag br = root.getCompoundOrEmpty("broken");
+		List<Map.Entry<String, Double>> ordered = new ArrayList<>();
 		for (String key : br.keySet()) {
+			ordered.add(Map.entry(key, br.getDoubleOr(key, 1.0)));
+		}
+		ordered.sort(Map.Entry.comparingByValue());
+		for (Map.Entry<String, Double> e : ordered) {
 			if (broken.size() >= MAX_BROKEN) {
 				break;
 			}
-			broken.add(key);
+			broken.add(e.getKey());
 		}
 	}
 
@@ -347,10 +369,12 @@ public final class AggressorManager {
 		for (Map.Entry<String, Double> e : fracture.entrySet()) {
 			fr.putDouble(e.getKey(), e.getValue());
 		}
-		// Stored as UUID -> 1.0 (same double encoding as fracture); only the keys matter on load.
+		// UUID -> insertion index (same double encoding as fracture), so load() can rebuild the
+		// LinkedHashSet's shatter order and keep the oldest-husk-first eviction honest across a relog.
 		CompoundTag br = new CompoundTag();
+		int order = 0;
 		for (String key : broken) {
-			br.putDouble(key, 1.0);
+			br.putDouble(key, ++order);
 		}
 		CompoundTag root = new CompoundTag();
 		root.put("fracture", fr);

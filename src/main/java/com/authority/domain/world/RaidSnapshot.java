@@ -45,17 +45,30 @@ public final class RaidSnapshot {
 	private final int raidId;
 	/** The whole {@link Raids} table encoded at set-time (null when !hasRaid). */
 	private final CompoundTag raidsTag;
+	/**
+	 * True when a raid WAS raging at the anchor but could not be encoded: the loop then falls back to
+	 * stopping it (the {@code hasRaid=false} behaviour). Kept as its own flag — otherwise the failure is
+	 * state-identical to "no raid at the anchor" and {@code /matrix set} + {@code /matrix diagnose} would
+	 * silently overstate coverage in exactly the case the player would want to re-set the Matrix.
+	 */
+	private final boolean degraded;
 
-	private RaidSnapshot(boolean enabled, boolean hasRaid, int raidId, CompoundTag raidsTag) {
+	private RaidSnapshot(boolean enabled, boolean hasRaid, int raidId, CompoundTag raidsTag, boolean degraded) {
 		this.enabled = enabled;
 		this.hasRaid = hasRaid;
 		this.raidId = raidId;
 		this.raidsTag = raidsTag;
+		this.degraded = degraded;
 	}
 
 	/** Whether the raid layer was ON when this Matrix was set (drives /matrix diagnose). */
 	public boolean enabled() {
 		return enabled;
+	}
+
+	/** Whether the anchored raid failed to encode at set-time (a loop will STOP it, not rewind it). */
+	public boolean degraded() {
+		return degraded;
 	}
 
 	/**
@@ -73,22 +86,22 @@ public final class RaidSnapshot {
 	 */
 	public static RaidSnapshot capture(ServerLevel level, BlockPos anchorPos, int radius, boolean enabled) {
 		if (!enabled) {
-			return new RaidSnapshot(false, false, 0, null);
+			return new RaidSnapshot(false, false, 0, null, false);
 		}
 		int range = raidRange(radius);
 		Raids raids = level.getRaids();
 		Raid raid = raids.getNearbyRaid(anchorPos, range * range);
 		if (raid == null) {
-			return new RaidSnapshot(true, false, 0, null);
+			return new RaidSnapshot(true, false, 0, null, false);
 		}
 		OptionalInt id = raids.getId(raid);
 		Tag encoded = Raids.CODEC.encodeStart(NbtOps.INSTANCE, raids).resultOrPartial().orElse(null);
 		if (id.isEmpty() || !(encoded instanceof CompoundTag tag)) {
 			AuthorityDomain.LOGGER.warn(
 					"[Authority: Domain] Could not encode the raid near the anchor; a loop will stop it instead of rewinding it.");
-			return new RaidSnapshot(true, false, 0, null);
+			return new RaidSnapshot(true, false, 0, null, true); // degraded: surfaced at set-time + in diagnose
 		}
-		return new RaidSnapshot(true, true, id.getAsInt(), tag);
+		return new RaidSnapshot(true, true, id.getAsInt(), tag, false);
 	}
 
 	/**
@@ -129,6 +142,14 @@ public final class RaidSnapshot {
 			live.stop();
 		}
 		RaidsAccessor access = (RaidsAccessor) raids;
+		// getNearbyRaid returned only the NEAREST active raid, so if a DIFFERENT raid sat closer to the
+		// anchor, the anchored raid's live instance is still active in the map at this id. Evicting it
+		// un-stopped would orphan it — never ticked again, its boss bar frozen on screen until relog —
+		// so stop it before the put (stop() clears the bar synchronously).
+		Raid displaced = access.authoritydomain$getRaidMap().get(raidId);
+		if (displaced != null && displaced != live && displaced.isActive()) {
+			displaced.stop();
+		}
 		access.authoritydomain$getRaidMap().put(raidId, captured);
 		// getUniqueId() pre-increments, so nextId >= raidId keeps every future raid id collision-free.
 		if (access.authoritydomain$getNextId() < raidId) {
@@ -158,6 +179,7 @@ public final class RaidSnapshot {
 		CompoundTag tag = new CompoundTag();
 		tag.putBoolean("enabled", enabled);
 		tag.putBoolean("hasRaid", hasRaid);
+		tag.putBoolean("degraded", degraded);
 		if (hasRaid && raidsTag != null) {
 			tag.putInt("raidId", raidId);
 			tag.put("raids", raidsTag.copy());
@@ -168,15 +190,18 @@ public final class RaidSnapshot {
 	public static RaidSnapshot fromTag(HolderLookup.Provider provider, CompoundTag tag) {
 		// Pre-latch saves only wrote this tag when the layer was ON, so "enabled" defaults to true.
 		if (!tag.getBooleanOr("enabled", true)) {
-			return new RaidSnapshot(false, false, 0, null);
+			return new RaidSnapshot(false, false, 0, null, false);
 		}
+		boolean degraded = tag.getBooleanOr("degraded", false);
 		if (!tag.getBooleanOr("hasRaid", false)) {
-			return new RaidSnapshot(true, false, 0, null);
+			return new RaidSnapshot(true, false, 0, null, degraded);
 		}
 		CompoundTag raids = tag.getCompoundOrEmpty("raids");
 		if (raids.isEmpty()) {
-			return new RaidSnapshot(true, false, 0, null);
+			// hasRaid was true but the table is unreadable — same stop-only downgrade as a capture-time
+			// encode failure, so surface it the same way.
+			return new RaidSnapshot(true, false, 0, null, true);
 		}
-		return new RaidSnapshot(true, true, tag.getIntOr("raidId", 0), raids.copy());
+		return new RaidSnapshot(true, true, tag.getIntOr("raidId", 0), raids.copy(), degraded);
 	}
 }

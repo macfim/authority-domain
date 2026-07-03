@@ -29,19 +29,33 @@ import net.minecraft.world.entity.raid.Raids;
  * <p>When no raid existed at the anchor, the snapshot still restores that fact: a raid raging at
  * loop time began inside the undone timeline, so it is stopped (the pre-capture behaviour) — and the
  * player's restored Raid Omen effect lets them trigger it afresh.
+ *
+ * <p>The {@code rewindRaids} gate is LATCHED into the snapshot at {@code /matrix set} (like the
+ * spawn-prune policies are latched at arm): a snapshot captured with the layer OFF records that and
+ * makes {@link #restore} a no-op, so a mid-window {@code /matrix config rewindraids} toggle can
+ * neither stop a pre-anchor raid the anchor never looked at (off→on) nor strand rewound raiders
+ * half-attached to a live later-wave raid (on→off).
  */
 public final class RaidSnapshot {
-	/** Whether a raid was raging near the anchor when the Matrix was set. */
+	/** Whether the raid layer was ON when this Matrix was set — latched, so restore honours the anchor. */
+	private final boolean enabled;
+	/** Whether a raid was raging near the anchor when the Matrix was set (meaningless when !enabled). */
 	private final boolean hasRaid;
 	/** The set-time raid's id in the anchor dimension's raid table (meaningless when !hasRaid). */
 	private final int raidId;
 	/** The whole {@link Raids} table encoded at set-time (null when !hasRaid). */
 	private final CompoundTag raidsTag;
 
-	private RaidSnapshot(boolean hasRaid, int raidId, CompoundTag raidsTag) {
+	private RaidSnapshot(boolean enabled, boolean hasRaid, int raidId, CompoundTag raidsTag) {
+		this.enabled = enabled;
 		this.hasRaid = hasRaid;
 		this.raidId = raidId;
 		this.raidsTag = raidsTag;
+	}
+
+	/** Whether the raid layer was ON when this Matrix was set (drives /matrix diagnose). */
+	public boolean enabled() {
+		return enabled;
 	}
 
 	/**
@@ -52,22 +66,29 @@ public final class RaidSnapshot {
 		return Math.max(144, radius + 32);
 	}
 
-	/** Snapshot the raid nearest the anchor (or the fact that there is none). Never returns null. */
-	public static RaidSnapshot capture(ServerLevel level, BlockPos anchorPos, int radius) {
+	/**
+	 * Snapshot the raid nearest the anchor (or the fact that there is none). Never returns null.
+	 * With {@code enabled} false (rewindRaids off at set) the snapshot only latches that the layer was
+	 * off — it doesn't even look at the raid table, and its restore is a no-op.
+	 */
+	public static RaidSnapshot capture(ServerLevel level, BlockPos anchorPos, int radius, boolean enabled) {
+		if (!enabled) {
+			return new RaidSnapshot(false, false, 0, null);
+		}
 		int range = raidRange(radius);
 		Raids raids = level.getRaids();
 		Raid raid = raids.getNearbyRaid(anchorPos, range * range);
 		if (raid == null) {
-			return new RaidSnapshot(false, 0, null);
+			return new RaidSnapshot(true, false, 0, null);
 		}
 		OptionalInt id = raids.getId(raid);
 		Tag encoded = Raids.CODEC.encodeStart(NbtOps.INSTANCE, raids).resultOrPartial().orElse(null);
 		if (id.isEmpty() || !(encoded instanceof CompoundTag tag)) {
 			AuthorityDomain.LOGGER.warn(
 					"[Authority: Domain] Could not encode the raid near the anchor; a loop will stop it instead of rewinding it.");
-			return new RaidSnapshot(false, 0, null);
+			return new RaidSnapshot(true, false, 0, null);
 		}
-		return new RaidSnapshot(true, id.getAsInt(), tag);
+		return new RaidSnapshot(true, true, id.getAsInt(), tag);
 	}
 
 	/**
@@ -76,6 +97,9 @@ public final class RaidSnapshot {
 	 * re-seated set-time raid, not the mid-fight one being erased.
 	 */
 	public void restore(ServerLevel level, BlockPos anchorPos, int radius) {
+		if (!enabled) {
+			return; // the layer was OFF when this Matrix was set — the loop leaves raids untouched (latched)
+		}
 		Raids raids = level.getRaids();
 		Raid live = raids.getNearbyRaid(anchorPos, raidRange(radius) * raidRange(radius));
 
@@ -128,9 +152,11 @@ public final class RaidSnapshot {
 	// ---- persistence ----------------------------------------------------------------------
 
 	public CompoundTag toTag(HolderLookup.Provider provider) {
-		// Always writes its own key, so an EMPTY tag unambiguously means "layer was off at capture"
-		// (the bindStore convention) while a captured-but-raidless anchor still round-trips as such.
+		// Always writes its own keys (never an empty tag), so the snapshot — including a latched-OFF
+		// one — survives the bindStore empty-tag-means-absent convention across a relog. Only a save
+		// from before this layer existed round-trips as an absent layer.
 		CompoundTag tag = new CompoundTag();
+		tag.putBoolean("enabled", enabled);
 		tag.putBoolean("hasRaid", hasRaid);
 		if (hasRaid && raidsTag != null) {
 			tag.putInt("raidId", raidId);
@@ -140,13 +166,17 @@ public final class RaidSnapshot {
 	}
 
 	public static RaidSnapshot fromTag(HolderLookup.Provider provider, CompoundTag tag) {
+		// Pre-latch saves only wrote this tag when the layer was ON, so "enabled" defaults to true.
+		if (!tag.getBooleanOr("enabled", true)) {
+			return new RaidSnapshot(false, false, 0, null);
+		}
 		if (!tag.getBooleanOr("hasRaid", false)) {
-			return new RaidSnapshot(false, 0, null);
+			return new RaidSnapshot(true, false, 0, null);
 		}
 		CompoundTag raids = tag.getCompoundOrEmpty("raids");
 		if (raids.isEmpty()) {
-			return new RaidSnapshot(false, 0, null);
+			return new RaidSnapshot(true, false, 0, null);
 		}
-		return new RaidSnapshot(true, tag.getIntOr("raidId", 0), raids.copy());
+		return new RaidSnapshot(true, true, tag.getIntOr("raidId", 0), raids.copy());
 	}
 }

@@ -120,9 +120,10 @@ public final class DomainConfig {
 	/** How fast a foe's fracture eases in real time (units/min) when you stop looping on it; a shattered mind never recovers. */
 	public double aggressorFractureDecayPerMinute = 2.0;
 	/**
-	 * While the Aggressor side is active, your mind rests: the burden stops climbing (no toll on you) as the foe
-	 * pays instead — the canon inversion. Off = the harsher "you still pay too" mode: you take the normal toll
-	 * AND the foe accrues fracture.
+	 * While the Aggressor side is active, your mind rests: the burden stops climbing and NO toll lands on you —
+	 * neither the mental one nor the XP toll — as the foe pays every price of the redo instead (the canon
+	 * inversion). Off = the harsher "you still pay too" mode: you take the normal toll (XP toll included) AND
+	 * the foe accrues fracture.
 	 */
 	public boolean aggressorReliefWhileActive = true;
 	/** Extra burden eased per Aggressor loop while you have respite (0 = just stop climbing; >0 = the mind actively heals). */

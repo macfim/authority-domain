@@ -154,8 +154,11 @@ public class AuthorityDomain implements ModInitializer {
 						if (!published) {
 							SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
 							ENEMY_READ.tick(player); // telegraphs + threat priority; runs with or without a Matrix
-							AGGRESSOR.tick(player); // re-assert any nearby shattered husk a loop restored whole
 						}
+						// Husk maintenance is WORLD-state correctness, not a per-player feature: a shattered
+						// mind is permanent, so it must stay a husk even while the world is opened to LAN
+						// (and a guest shouldn't be attacked by a "permanently incapacitated" foe either).
+						AGGRESSOR.tick(player);
 					}
 				} catch (Exception ex) {
 					// One player's loop/tick blowing up must never stall the server tick for everyone

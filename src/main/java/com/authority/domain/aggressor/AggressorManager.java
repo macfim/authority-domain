@@ -37,7 +37,8 @@ import net.minecraft.world.phys.AABB;
  * <b>permanently</b> (canon: Leip Barielle was left "permanently incapacitated"). A shattered foe is recorded
  * in {@link #broken} forever and reduced to a vacant husk: no AI, no target, won't despawn. Because a loop
  * restores entities with their original UUIDs, a shattered foe revived by the rewind comes back with its mind
- * intact in NBT — so {@link #tick} re-asserts the husk state on any nearby broken UUID every few ticks.
+ * intact in NBT — so {@link #reassertBroken} re-breaks every loaded husk the moment a loop's entity restore
+ * finishes, and {@link #tick} keeps re-asserting any nearby broken UUID every few ticks after that.
  *
  * <p>Canon "ineffective against the already-insane" (Echidna, Petra withstood it) is modelled by exempting
  * bosses ({@link #isImmune}) — minds beyond a fracture to break.
@@ -156,7 +157,7 @@ public final class AggressorManager {
 				evictFaintest();
 			}
 			fracture.put(key, now);
-			manifest(player, foe, now / shatterAt);
+			manifest(foe, now / shatterAt);
 		}
 		return true;
 	}
@@ -166,7 +167,7 @@ public final class AggressorManager {
 	 * target — the canon "forgot his long-held ambition"), staggers (Slowness/Weakness deepening with progress),
 	 * and leaks soul. A brief glow marks WHICH foe is breaking so the inversion is legible.
 	 */
-	private void manifest(ServerPlayer player, Mob foe, double progress) {
+	private void manifest(Mob foe, double progress) {
 		DomainConfig cfg = DomainConfig.get();
 		foe.setTarget(null);
 		int amp = (int) Math.min(2, Math.floor(progress * 3.0)); // worsens as it nears shatter
@@ -174,7 +175,10 @@ public final class AggressorManager {
 		foe.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 30, amp, false, false, true));
 		if (cfg.aggressorCues) {
 			foe.addEffect(new MobEffectInstance(MobEffects.GLOWING, 12, 0, false, false, false));
-			ServerLevel level = player.level();
+			// The FOE's world, not the player's: the killer is resolved across dimensions, so with
+			// dimension travel on it can be fracturing in the Nether while you loop in the overworld —
+			// its cues must land where IT stands.
+			ServerLevel level = (ServerLevel) foe.level();
 			level.sendParticles(ParticleTypes.SCULK_SOUL,
 					foe.getX(), foe.getY() + foe.getBbHeight() * 0.8, foe.getZ(),
 					(int) (4 + progress * 10), 0.25, 0.4, 0.25, 0.02);
@@ -196,7 +200,8 @@ public final class AggressorManager {
 		enforceBroken(foe);
 
 		DomainConfig cfg = DomainConfig.get();
-		ServerLevel level = player.level();
+		// The foe's own world (see manifest) — the shatter must sound where the husk stands.
+		ServerLevel level = (ServerLevel) foe.level();
 		if (cfg.aggressorCues) {
 			level.sendParticles(ParticleTypes.REVERSE_PORTAL,
 					foe.getX(), foe.getY() + foe.getBbHeight() * 0.6, foe.getZ(), 60, 0.4, 0.6, 0.4, 0.1);
@@ -226,8 +231,34 @@ public final class AggressorManager {
 	}
 
 	/**
+	 * Re-break every shattered foe that is loaded ANYWHERE, in one pass. Called from the loop restore right
+	 * after the entity layers finish: the cube snapshot / revive journal rebuild a mid-window-shattered foe
+	 * from its set-time NBT — mind intact — and the distance-gated {@link #tick} pass only reaches husks near
+	 * the player, so a restored husk across the Domain (radius up to 256 vs a 24-block scan) would otherwise
+	 * fight on until approached. The restore is the one moment every rebuilt foe is guaranteed loaded.
+	 */
+	public void reassertBroken(ServerLevel anyLevel) {
+		if (broken.isEmpty() || anyLevel == null) {
+			return;
+		}
+		for (String key : broken) {
+			UUID id;
+			try {
+				id = UUID.fromString(key);
+			} catch (IllegalArgumentException ignored) {
+				continue; // a malformed key (hand-edited save) names no entity to re-assert
+			}
+			Entity e = anyLevel.getEntityInAnyDimension(id);
+			if (e instanceof Mob mob && mob.isAlive()) {
+				enforceBroken(mob);
+			}
+		}
+	}
+
+	/**
 	 * Re-assert the husk state on any nearby shattered foe, every 5 ticks. A loop restores entities from their
-	 * set-time NBT — with their minds intact — so without this re-assertion a revived husk would wake up whole.
+	 * set-time NBT — with their minds intact — so without this re-assertion a revived husk would wake up whole
+	 * ({@link #reassertBroken} covers the restore moment itself; this keeps the state pinned afterwards).
 	 * Cheap and self-gating (does nothing while no minds are broken).
 	 */
 	public void tick(ServerPlayer player) {

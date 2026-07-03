@@ -126,11 +126,11 @@ public final class SnapshotManager {
 		if (cfg.rewindAdvancements) {
 			m.advancements = AdvancementSnapshot.capture(player);
 		}
-		if (cfg.rewindRaids) {
-			// Capture the raid raging near the anchor (or that there is none), so a loop restores the
-			// raid to this moment — anchoring mid-raid means every redo refights it from this wave.
-			m.raids = RaidSnapshot.capture(level, player.blockPosition(), radius);
-		}
+		// Capture the raid raging near the anchor (or that there is none), so a loop restores the raid
+		// to this moment — anchoring mid-raid means every redo refights it from this wave. Captured
+		// even when rewindRaids is off: the snapshot then just LATCHES "off" (restore no-ops), so a
+		// mid-window config toggle can't stop a pre-anchor raid this anchor never promised to rewind.
+		m.raids = RaidSnapshot.capture(level, player.blockPosition(), radius, cfg.rewindRaids);
 		m.loops = 0; // a fresh anchor starts a fresh loop count
 		m.armId = nextArmId(); // a fresh, never-reused spawn-prune nonce so a prior Matrix's leaked tags are inert
 		burden.putIfAbsent(id, 0.0); // …but the mental burden carries over — only real time eases it
@@ -440,18 +440,18 @@ public final class SnapshotManager {
 		// Rewind the raid BEFORE the entity layer: the set-time raid must sit in the live raid table
 		// under its original id when the raiders are re-added, because each rebuilt Raider rejoins its
 		// raid by saved RaidId during NBT load. A raid that only began inside the undone timeline is
-		// stopped instead; Matrices saved before this layer existed fall back to that stop-only rule.
-		if (cfg.rewindRaids) {
-			try {
-				BlockPos anchorPos = BlockPos.containing(snap.x, snap.y, snap.z);
-				if (m.raids != null) {
-					m.raids.restore(anchorLevel, anchorPos, snap.radius);
-				} else {
-					RaidSnapshot.stopNearbyRaid(anchorLevel, anchorPos, snap.radius);
-				}
-			} catch (Exception ex) {
-				AuthorityDomain.LOGGER.error("[Authority: Domain] Raid restore failed; continuing the loop.", ex);
+		// stopped instead. The gate is LATCHED inside the snapshot at /matrix set (a live rewindraids
+		// toggle mid-window changes nothing); only a Matrix saved before this layer existed (m.raids
+		// == null) falls back to the legacy stop-only rule, still under the live config.
+		try {
+			BlockPos anchorPos = BlockPos.containing(snap.x, snap.y, snap.z);
+			if (m.raids != null) {
+				m.raids.restore(anchorLevel, anchorPos, snap.radius);
+			} else if (cfg.rewindRaids) {
+				RaidSnapshot.stopNearbyRaid(anchorLevel, anchorPos, snap.radius);
 			}
+		} catch (Exception ex) {
+			AuthorityDomain.LOGGER.error("[Authority: Domain] Raid restore failed; continuing the loop.", ex);
 		}
 		// Sweep entities that came into being while armed (loot/XP/mobs spawned outside the cube) BEFORE
 		// re-adding the snapshot's entities, so the freshly-restored mobs (added below, untagged) are
@@ -514,6 +514,16 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Pacifying hunters failed; continuing the loop.", ex);
 			}
 		}
+		// Re-break any shattered husk the rewind just rebuilt whole. The cube snapshot / revive journal
+		// restore a mid-window-shattered foe from its SET-TIME NBT — mind intact — and the Aggressor's
+		// per-tick re-assert only reaches husks near the player, so a restored husk across the Domain
+		// would fight on until approached. This is the one moment every rebuilt foe is loaded; runs after
+		// pacify so the husk state (no AI, no target) is what the loop finally leaves in place.
+		try {
+			AuthorityDomain.AGGRESSOR.reassertBroken(anchorLevel);
+		} catch (Exception ex) {
+			AuthorityDomain.LOGGER.error("[Authority: Domain] Re-asserting shattered husks failed; continuing the loop.", ex);
+		}
 		if (m.world != null && (cfg.rewindTime || cfg.rewindWeather)) {
 			try {
 				m.world.restore(anchorLevel, cfg.rewindTime, cfg.rewindWeather);
@@ -549,9 +559,13 @@ public final class SnapshotManager {
 			redirected = AuthorityDomain.AGGRESSOR.tryInflict(player, anchorLevel, m.lastKillerUuid, currentLoad);
 		}
 
+		// Respite = the canon inversion is carrying the WHOLE price of this redo: no mental toll, no
+		// burden accrual, and (below) no XP toll either — the foe pays so you don't. The harsher
+		// no-relief mode keeps redirected=true (the foe fractures) but respite=false (you still pay).
+		boolean respite = redirected && cfg.aggressorReliefWhileActive;
 		double load;
-		if (redirected && cfg.aggressorReliefWhileActive) {
-			// Respite: the foe pays, so your mind rests — the burden stops climbing (and optionally eases a touch).
+		if (respite) {
+			// The foe pays, so your mind rests — the burden stops climbing (and optionally eases a touch).
 			load = currentLoad;
 			double ease = Math.max(0.0, cfg.aggressorBurdenEasePerLoop);
 			if (ease > 0.0) {
@@ -576,7 +590,9 @@ public final class SnapshotManager {
 			player.sendSystemMessage(Component.translatable("authority_domain.aggressor.flip"));
 			m.aggressorAnnounced = true;
 		}
-		if (cfg.xpTollLevels > 0) {
+		// The XP toll rests during respite too — "the foe pays" covers every price of the redo, not just
+		// the mental one (the harsher no-relief mode still charges it alongside the mental toll).
+		if (cfg.xpTollLevels > 0 && !respite) {
 			player.giveExperienceLevels(-cfg.xpTollLevels);
 			// PlayerSnapshot.restore already sent the (pre-toll) XP packet and giveExperienceLevels sends
 			// none of its own, so push the post-toll values or the client's XP bar shows the wrong level.
@@ -596,6 +612,13 @@ public final class SnapshotManager {
 		// the loop count + burden you just paid (the periodic flush is only every ~30s).
 		if (cfg.flushOnLoop) {
 			flush(level.registryAccess());
+			if (redirected) {
+				// The fracture/shatter this loop just inflicted must land in the SAME save window as the
+				// burden relief it justified. Left to the Aggressor store's own ~30s cadence, a save (or
+				// crash) in between persists the relief while forgetting the — permanent — shatter that
+				// earned it, so the husk would wake up whole on the next restore with nothing to re-assert it.
+				AuthorityDomain.AGGRESSOR.flush();
+			}
 		}
 	}
 
@@ -740,7 +763,9 @@ public final class SnapshotManager {
 				.append(layerTag("containers", m.containers != null)).append(' ')
 				.append(layerTag("world", m.world != null)).append(' ')
 				.append(layerTag("advancements", m.advancements != null)).append(' ')
-				.append(layerTag("raid", m.raids != null));
+				// The raid snapshot now always exists but LATCHES whether the layer was on at set — grey
+				// out a latched-off (or pre-layer) snapshot rather than painting it as active coverage.
+				.append(layerTag("raid", m.raids != null && m.raids.enabled()));
 		if (m.containers != null) {
 			// Only block-entities in chunks LOADED at set-time were captured; on a large-radius Domain the
 			// far edge may have been unloaded, so surface the count rather than implying full coverage.

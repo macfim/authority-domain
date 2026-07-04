@@ -243,10 +243,10 @@ public final class AggressorManager {
 		if (broken.isEmpty() || anyLevel == null) {
 			return;
 		}
-		// Honour the master switch (the hard config convention: every behaviour can be switched off
-		// without recompiling): with aggressorSide off the side is fully DORMANT — husks stop being
-		// enforced, so the next loop's entity restore effectively frees them — while the broken record
-		// itself is kept frozen (like fracture decay), so re-enabling restores their permanence.
+		// Honour the master switch: with aggressorSide off the side stands down, and it is tick() that
+		// actively RELEASES nearby husks (their no-AI state is persistent entity NBT — a loop restores a
+		// husk's own husk NBT right back, so mere non-enforcement could never free them). A restore
+		// must therefore not re-break them here. The broken record stays frozen for re-enable.
 		if (!DomainConfig.get().aggressorSide) {
 			return;
 		}
@@ -265,10 +265,11 @@ public final class AggressorManager {
 	}
 
 	/**
-	 * Re-assert the husk state on any nearby shattered foe, every 5 ticks. A loop restores entities from their
-	 * set-time NBT — with their minds intact — so without this re-assertion a revived husk would wake up whole
-	 * ({@link #reassertBroken} covers the restore moment itself; this keeps the state pinned afterwards).
-	 * Cheap and self-gating (does nothing while no minds are broken).
+	 * Every 5 ticks, pin the husk state on any nearby shattered foe — or, with {@code aggressorSide} OFF,
+	 * actively RELEASE it (wake its AI) so the master switch can genuinely undo the feature's effects. A
+	 * loop restores entities from their set-time NBT — with their minds intact — so without the pinning a
+	 * revived husk would wake up whole ({@link #reassertBroken} covers the restore moment itself; this
+	 * keeps the state pinned afterwards). Cheap and self-gating (does nothing while no minds are broken).
 	 */
 	public void tick(ServerPlayer player) {
 		if (broken.isEmpty() || player.isSpectator()) {
@@ -278,19 +279,31 @@ public final class AggressorManager {
 			return;
 		}
 		DomainConfig cfg = DomainConfig.get();
-		if (!cfg.aggressorSide) {
-			return; // master switch off = fully dormant (see reassertBroken) — the broken record stays frozen
-		}
+		// Master switch off = the side stands down FOR REAL: the husk state (NoAi) lives in persistent
+		// entity NBT, so merely skipping enforcement would leave permanent statue mobs with nothing to
+		// ever free them (a loop restores a husk's own husk NBT right back; a husk outside the cube is
+		// never restored at all). Actively RELEASE nearby husks instead — while keeping the broken
+		// record frozen, so re-enabling the side re-asserts their ruin.
+		boolean dormant = !cfg.aggressorSide;
 		ServerLevel level = player.level();
 		double range = Math.max(4, cfg.enemyReadScanRange); // shares Enemy Read's "foe scan range" knob
 		AABB box = player.getBoundingBox().inflate(range);
 		for (Mob mob : level.getEntitiesOfClass(Mob.class, box, Mob::isAlive)) {
-			if (broken.contains(mob.getUUID().toString())) {
-				enforceBroken(mob);
-				if (cfg.aggressorCues && player.tickCount % 20 == 0) {
-					level.sendParticles(ParticleTypes.SOUL,
-							mob.getX(), mob.getY() + mob.getBbHeight(), mob.getZ(), 2, 0.2, 0.2, 0.2, 0.0);
+			if (!broken.contains(mob.getUUID().toString())) {
+				continue;
+			}
+			if (dormant) {
+				if (mob.isNoAi()) {
+					// Wake the statue. persistence-required is left in place (no public un-setter) — the
+					// released mob simply never despawns, a far smaller leak than an unkillable freeze.
+					mob.setNoAi(false);
 				}
+				continue;
+			}
+			enforceBroken(mob);
+			if (cfg.aggressorCues && player.tickCount % 20 == 0) {
+				level.sendParticles(ParticleTypes.SOUL,
+						mob.getX(), mob.getY() + mob.getBbHeight(), mob.getZ(), 2, 0.2, 0.2, 0.2, 0.0);
 			}
 		}
 	}
@@ -356,11 +369,12 @@ public final class AggressorManager {
 			ordered.add(Map.entry(key, br.getDoubleOr(key, 1.0)));
 		}
 		ordered.sort(Map.Entry.comparingByValue());
-		for (Map.Entry<String, Double> e : ordered) {
-			if (broken.size() >= MAX_BROKEN) {
-				break;
-			}
-			broken.add(e.getKey());
+		// An over-cap tag (hand-edited save, or a cap lowered between versions) keeps the NEWEST entries:
+		// dropping the oldest matches the runtime eviction policy, while truncating at the cap from the
+		// front would discard exactly the most recently shattered — most likely still-active — husks.
+		int skip = Math.max(0, ordered.size() - MAX_BROKEN);
+		for (int i = skip; i < ordered.size(); i++) {
+			broken.add(ordered.get(i).getKey());
 		}
 	}
 

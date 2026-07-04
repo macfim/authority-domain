@@ -21,7 +21,8 @@ final class Matrix {
 	/**
 	 * The snapshot layers. {@code player} is always present; the others are null when their config was
 	 * off at capture — EXCEPT {@code raids}, which is always captured on a fresh set (it latches its own
-	 * config gate internally) and is null only for a Matrix loaded from a save that pre-dates the layer.
+	 * config gate internally) and is null only for a Matrix loaded from a save that pre-dates the layer
+	 * or whose saved raid layer was dropped as corrupt.
 	 */
 	PlayerSnapshot player;
 	EntitySnapshot entities;

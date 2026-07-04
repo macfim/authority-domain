@@ -4,6 +4,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 import com.authority.domain.AuthorityDomain;
 import com.google.gson.Gson;
@@ -108,8 +109,10 @@ public final class DomainConfig {
 	 *
 	 * <p>Requires {@link #rewindToll}: the accumulating burden is this side's fuel (burden only accrues while
 	 * the mental toll is on), so with the toll off resolve never breaks and the side never arms. Switching this
-	 * OFF makes the side fully dormant — fracture freezes and husks stop being enforced (a later loop restores
-	 * them whole) — while the shatter record is kept, so re-enabling restores their permanence.
+	 * OFF stands the side down for real: fracture freezes, and shattered husks near you are actively RELEASED
+	 * (their no-AI husk state is persistent entity NBT, so mere non-enforcement could never free them) — while
+	 * the shatter record is kept, so re-enabling the side re-asserts their ruin. A released husk keeps its
+	 * never-despawn flag (vanilla has no un-setter); it behaves normally otherwise.
 	 */
 	public boolean aggressorSide = true;
 	/**
@@ -321,8 +324,8 @@ public final class DomainConfig {
 
 	/** Load from disk (creating defaults if absent), then re-save to backfill any new keys. */
 	public static void load() {
+		Path p = path();
 		try {
-			Path p = path();
 			if (Files.exists(p)) {
 				try (Reader r = Files.newBufferedReader(p)) {
 					DomainConfig c = GSON.fromJson(r, DomainConfig.class);
@@ -331,10 +334,25 @@ public final class DomainConfig {
 					}
 				}
 			}
-			save();
 		} catch (Exception e) {
-			AuthorityDomain.LOGGER.error("[Authority: Domain] Could not read config; using defaults.", e);
+			// An unreadable config must not be silently shrugged off: defaults would quietly take over
+			// for the session (dropping e.g. a hand-set fail-closed journal collapse) and reproduce that
+			// on EVERY launch — and the first in-game /matrix config save would then OVERWRITE the
+			// user's hand-edited file with pure defaults. Set their file aside for manual recovery and
+			// rebuild a clean default file (via the save() below) so disk and reality agree again.
+			AuthorityDomain.LOGGER.error(
+					"[Authority: Domain] Config file is unreadable; moving it to authority_domain.json.corrupt and rebuilding defaults.",
+					e);
+			try {
+				Files.move(p, p.resolveSibling("authority_domain.json.corrupt"),
+						StandardCopyOption.REPLACE_EXISTING);
+			} catch (Exception moveEx) {
+				AuthorityDomain.LOGGER.error(
+						"[Authority: Domain] Could not set the corrupt config aside; the rebuilt defaults will overwrite it.",
+						moveEx);
+			}
 		}
+		save(); // backfill any new keys — and rebuild the file after a corrupt read
 	}
 
 	public static void save() {

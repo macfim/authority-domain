@@ -33,6 +33,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -134,8 +135,10 @@ public final class SnapshotManager {
 		if (m.raids.degraded()) {
 			// The raging raid resisted capture (encode failure): a loop will STOP it instead of rewinding
 			// it. Say so NOW — the player anchoring mid-raid is betting the fight on this snapshot, and a
-			// server-log warning alone would let them find out on their first death.
-			player.sendSystemMessage(Component.translatable("authority_domain.raid.capture_degraded"), true);
+			// server-log warning alone would let them find out on their first death. CHAT, not actionbar:
+			// /matrix set sends its own actionbar confirmation right after capture() returns, which would
+			// replace an actionbar warning before a single frame rendered it.
+			player.sendSystemMessage(Component.translatable("authority_domain.raid.capture_degraded"));
 		}
 		m.loops = 0; // a fresh anchor starts a fresh loop count
 		m.armId = nextArmId(); // a fresh, never-reused spawn-prune nonce so a prior Matrix's leaked tags are inert
@@ -458,6 +461,21 @@ public final class SnapshotManager {
 			}
 		} catch (Exception ex) {
 			AuthorityDomain.LOGGER.error("[Authority: Domain] Raid restore failed; continuing the loop.", ex);
+		}
+		// Close any open menu (and void the cursor stack) BEFORE the spawn sweep, not in the player
+		// phase: closing returns the menu's input slots (crafting grid, anvil, enchant lapis, trade
+		// slots) to the still-pre-rewind inventory, and when that inventory is FULL the returns
+		// overflow onto the ground as item entities. Dropped here they are spawn-tagged and the sweep
+		// below removes them in the same tick; dropped after the sweep (the old player-phase close)
+		// they survived the loop as duplicates of stacks the rewind also restores.
+		try {
+			player.containerMenu.setCarried(ItemStack.EMPTY);
+			player.inventoryMenu.setCarried(ItemStack.EMPTY);
+			if (player.hasContainerOpen()) {
+				player.closeContainer();
+			}
+		} catch (Exception ex) {
+			AuthorityDomain.LOGGER.error("[Authority: Domain] Pre-sweep menu close failed; continuing the loop.", ex);
 		}
 		// Sweep entities that came into being while armed (loot/XP/mobs spawned outside the cube) BEFORE
 		// re-adding the snapshot's entities, so the freshly-restored mobs (added below, untagged) are
@@ -954,6 +972,15 @@ public final class SnapshotManager {
 				BlockJournal.loadFrom(provider, md.journal());
 			} catch (Exception ex) {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Block journal for Matrix {} dropped (corrupt).", id, ex);
+				// The journal's DATA is lost, but its ARMED state must not go with it: bindStore disarmed
+				// everything up front, so leaving this loaded Matrix with an inactive journal would run
+				// block-rewind silently DEAD (the mixin records nothing, restore reverts nothing) with no
+				// in-game sign — the exact silent protection loss the in-memory journals' re-arm below
+				// exists to prevent. Re-arm EMPTY under the same rule capture() uses; block changes made
+				// before this relog are gone with the corrupt data, but changes from now on rewind again.
+				if (DomainConfig.get().rewindBlocks) {
+					BlockJournal.arm();
+				}
 			}
 			matrices.put(id, m);
 		}

@@ -245,18 +245,15 @@ public final class PlayerSnapshot {
 		player.totalExperience = xpTotal;
 		player.experienceProgress = xpProgress;
 
-		// Clear any item carried on the cursor of an open container BEFORE overwriting the inventory. A
-		// chest/barrel screen does NOT pause single-player, so you can die with a stack on the cursor; the
-		// later closeContainer() (in resetTransientState) would otherwise stuff that stack back into the
-		// rewound inventory — duping it, since the source container's contents are restored separately.
-		// The carried copy must simply vanish on the rewind.
+		// Clear any carried cursor stack and close any open menu BEFORE overwriting the inventory: the
+		// close returns the menu's input slots to the pre-rewind inventory (overwritten below), and a
+		// lingering cursor stack would be stuffed back into the REWOUND inventory by a later close —
+		// duping it. NB: on a loop this is normally a no-op fallback — SnapshotManager.restore already
+		// closed the menu BEFORE the spawn sweep, because a FULL pre-rewind inventory makes the close
+		// OVERFLOW the returns onto the ground, and only drops that precede the sweep get cleaned up.
+		// Kept for safety so a direct restore() call can never hit the cursor/close dupes.
 		player.containerMenu.setCarried(ItemStack.EMPTY);
 		player.inventoryMenu.setCarried(ItemStack.EMPTY);
-		// Close any open menu BEFORE overwriting the inventory, for the same reason: closing a crafting
-		// table / anvil / enchanting screen returns its input slots to the player inventory. Done here,
-		// those returns land in the PRE-rewind inventory and are overwritten below; left to the later
-		// closeContainer() (in resetTransientState), they were stuffed into the rewound inventory —
-		// duping them, since the same items are also restored by this snapshot or the container layer.
 		if (player.hasContainerOpen()) {
 			player.closeContainer();
 		}

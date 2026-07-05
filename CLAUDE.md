@@ -75,6 +75,27 @@ A death **outside** the Domain (or in another dimension when `allowDimensionTrav
 looped: `onRealDeath()` collapses the Matrix. Loops are **unlimited** by design (lore-faithful — the toll
 is mental, not a cap).
 
+### Hard invariant — NEVER auto-collapse the Matrix on a heuristic (world-loss risk)
+
+**Do not add any feature that automatically drops a player's protection based on a guess about their
+intent.** This is single-player Hardcore: the moment a Matrix collapses, the *next* death is permanent —
+the whole world is gone. A "rapid-loop guard" once did exactly this (collapse after N fast deaths, on the
+theory "no real player does this deliberately"). It was wrong: a player deliberately death-looping (e.g.
+off a respawn anchor) is **indistinguishable** from the trap it was meant to detect, and it silently
+stripped protection right before a real death — nearly costing a world. It was **removed entirely**
+(2026-07-05, this file's history) and must not come back in any form.
+
+Rules for anything that touches whether a death is caught:
+- **Never** collapse the Matrix from timing/streak/count heuristics or any "the player probably means X"
+  inference. A guess that's wrong here = a deleted world, which is unrecoverable and unforgivable.
+- The **only** acceptable reasons a Matrix stops protecting are ones the player took a *deliberate,
+  legible* action to cause: `/matrix clear`, walking out of the cube (the leash), or crossing dimensions
+  with `allowDimensionTravel` off. Each announces itself. There is no silent "armed but useless" state.
+- An *unlivable anchor churning forever* is the **safe** failure — the player stays alive and can always
+  escape with relog → `/matrix clear`. Prefer infinite-but-survivable over clever-but-fatal, always.
+- If you think a new guard is genuinely needed, **stop and ask the user first** — do not add
+  protection-removing behavior on your own judgement.
+
 ### The two-tier capture model
 
 Per-Matrix state is split across layers, each its own class with a matching `capture` / `restore` /

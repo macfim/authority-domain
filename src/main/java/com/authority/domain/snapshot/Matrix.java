@@ -51,12 +51,6 @@ final class Matrix {
 	 */
 	UUID lastKillerUuid;
 
-	/**
-	 * Latch so the "the Authority turns" line fires once for this Matrix, not on every loop (and not repeatedly
-	 * if burden oscillates around the Aggressor threshold). Reset by re-anchoring a fresh Matrix. Transient.
-	 */
-	boolean aggressorAnnounced;
-
 	/** Remaining ticks to render the full Domain outline for (set by /matrix show). */
 	int showTicks;
 

@@ -608,12 +608,6 @@ public final class SnapshotManager {
 			applyRewindToll(player, load);
 		}
 
-		// Announce the moment the Authority turns — once per Matrix (the latch survives burden oscillating
-		// around the threshold, so the line never spams; a fresh /matrix set re-arms it).
-		if (redirected && !m.aggressorAnnounced && cfg.flavorText) {
-			player.sendSystemMessage(Component.translatable("authority_domain.aggressor.flip"));
-			m.aggressorAnnounced = true;
-		}
 		// The XP toll rests during respite too — "the foe pays" covers every price of the redo, not just
 		// the mental one (the harsher no-relief mode still charges it alongside the mental toll).
 		if (cfg.xpTollLevels > 0 && !respite) {

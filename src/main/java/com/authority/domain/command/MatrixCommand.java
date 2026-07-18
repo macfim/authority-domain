@@ -271,6 +271,7 @@ public final class MatrixCommand {
 				case "rewindenchantseed" -> c.rewindEnchantmentSeed = parseBool(value);
 				case "rewindspawnpoint" -> c.rewindSpawnPoint = parseBool(value);
 				case "rewindraids" -> c.rewindRaids = parseBool(value);
+				case "rewinddragonfight" -> c.rewindDragonFight = parseBool(value);
 				case "prunespawned" -> c.pruneSpawnedEntities = parseBool(value);
 				case "pruneprotectedspawns" -> c.pruneProtectedSpawns = parseBool(value);
 				case "denserspawns" -> c.denserSpawns = parseBool(value);
@@ -346,6 +347,7 @@ public final class MatrixCommand {
 				+ " §7pacifySparesRestored=§f" + c.pacifySparesRestoredFoes + "\n"
 				+ "§7 resetCooldowns=§f" + c.resetItemCooldowns + " §7rewindGameMode=§f" + c.rewindGameMode
 				+ " §7rewindMount=§f" + c.rewindMount + " §7rewindRaids=§f" + c.rewindRaids
+				+ " §7rewindDragonFight=§f" + c.rewindDragonFight
 				+ " §7rewindSpawnPoint=§f" + c.rewindSpawnPoint
 				+ " §7pruneSpawned=§f" + c.pruneSpawnedEntities
 				+ " §7pruneProtectedSpawns=§f" + c.pruneProtectedSpawns

@@ -254,6 +254,15 @@ public final class DomainConfig {
 	 */
 	public boolean rewindRaids = true;
 	/**
+	 * Rewind the End's boss fight to its set-time state on a loop: anchoring mid-fight means every redo
+	 * refights the dragon from that moment (its health, the surviving crystals, the kill/respawn state
+	 * restored), and the fight stops spawning DUPLICATE dragons — the {@link net.minecraft.world.level.dimension.end.EnderDragonFight}
+	 * is a SavedData no other layer touched, so a rewound-then-discarded dragon made the fight respawn a
+	 * replacement each loop until they piled up. Off = the dragon fight runs forward, unrewound (the
+	 * dragon then also isn't de-duplicated). Latched at {@code /matrix set}; only bites an End anchor.
+	 */
+	public boolean rewindDragonFight = true;
+	/**
 	 * On a loop, remove entities that came into being while armed — loot/XP dropped outside the cube
 	 * and mobs that spawned outside it — so kills far from the anchor can't dupe loot and a spawner farm
 	 * by your Matrix doesn't pile up across redos. Tags entities on spawn, sweeps the tagged ones.

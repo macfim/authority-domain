@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.UUID;
 
+import com.authority.domain.world.DragonFightSnapshot;
 import com.authority.domain.world.RaidSnapshot;
 import com.authority.domain.world.WorldStateSnapshot;
 
@@ -30,6 +31,12 @@ final class Matrix {
 	WorldStateSnapshot world;
 	AdvancementSnapshot advancements;
 	RaidSnapshot raids;
+	/**
+	 * The End boss fight, rewound to its set-time state on a loop. Like {@link #raids} it is always
+	 * captured on a fresh set (it latches its own config gate + "is this even the End" internally) and
+	 * is null only for a Matrix loaded from a save that pre-dates the layer or whose tag was dropped.
+	 */
+	DragonFightSnapshot dragonFight;
 
 	/** How many times this Matrix has looped back since it was anchored. */
 	int loops;

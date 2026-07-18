@@ -14,6 +14,7 @@ import com.authority.domain.journal.BlockJournal;
 import com.authority.domain.journal.EntityReviveJournal;
 import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.persist.MatrixStore;
+import com.authority.domain.world.DragonFightSnapshot;
 import com.authority.domain.world.RaidSnapshot;
 import com.authority.domain.world.WorldStateSnapshot;
 
@@ -132,6 +133,14 @@ public final class SnapshotManager {
 		// even when rewindRaids is off: the snapshot then just LATCHES "off" (restore no-ops), so a
 		// mid-window config toggle can't stop a pre-anchor raid this anchor never promised to rewind.
 		m.raids = RaidSnapshot.capture(level, player.blockPosition(), radius, cfg.rewindRaids);
+		// The End boss fight, latching its own config gate + "is this even the End" — so a mid-fight anchor
+		// refights the dragon from that moment and, above all, the fight stops piling up duplicate dragons.
+		m.dragonFight = DragonFightSnapshot.capture(level, cfg.rewindDragonFight);
+		if (m.dragonFight.degraded()) {
+			// The fight resisted encoding (same class of failure RaidSnapshot warns about): a loop will
+			// leave it untouched rather than rewind it. Say so now, in chat, for the same reason.
+			player.sendSystemMessage(Component.translatable("authority_domain.dragonfight.capture_degraded"));
+		}
 		if (m.raids.degraded()) {
 			// The raging raid resisted capture (encode failure): a loop will STOP it instead of rewinding
 			// it. Say so NOW — the player anchoring mid-raid is betting the fight on this snapshot, and a
@@ -513,6 +522,18 @@ public final class SnapshotManager {
 				AuthorityDomain.LOGGER.error("[Authority: Domain] Entity revive failed; continuing the loop.", ex);
 			}
 		}
+		// Rewind the End boss fight (fight SavedData + dragon/crystal entities) while the spawn-journal
+		// restore guard is still up, so the re-added dragon/crystals aren't tagged as spawned-this-arm and
+		// swept. Latched at set: a null layer (pre-layer save) or a non-End / disabled one no-ops. This is
+		// what both refights the dragon from the anchor AND wipes the duplicate dragons the fight had
+		// spawned while it couldn't see the one the loop kept discarding.
+		if (m.dragonFight != null) {
+			try {
+				m.dragonFight.restore(anchorLevel);
+			} catch (Exception ex) {
+				AuthorityDomain.LOGGER.error("[Authority: Domain] Dragon-fight restore failed; continuing the loop.", ex);
+			}
+		}
 		// The set-time entities are back in place; stop guarding so future spawns are tagged again.
 		SpawnJournal.endRestore();
 		// Make the foes forget: clear the mind of any mob still hunting you, including a border
@@ -783,7 +804,12 @@ public final class SnapshotManager {
 				.append(layerTag("advancements", m.advancements != null)).append(' ')
 				// The raid snapshot now always exists but LATCHES whether the layer was on at set — grey
 				// out a latched-off (or pre-layer) snapshot rather than painting it as active coverage.
-				.append(layerTag("raid", m.raids != null && m.raids.enabled()));
+				.append(layerTag("raid", m.raids != null && m.raids.enabled())).append(' ')
+				// Green only when the fight layer was on AND a fight was actually captured cleanly.
+				.append(layerTag("dragonfight", m.dragonFight != null && m.dragonFight.active()));
+		if (m.dragonFight != null && m.dragonFight.degraded()) {
+			sb.append("\n §6dragon-fight capture degraded — a loop will leave the fight untouched; re-set the Matrix to retry");
+		}
 		if (m.raids != null && m.raids.enabled() && m.raids.degraded()) {
 			// The layer shows green (it was on and will act) but its coverage is the stop-only fallback:
 			// the anchored raid resisted capture, so a loop ENDS it rather than rewinding it. Diagnose
@@ -955,6 +981,13 @@ public final class SnapshotManager {
 					AuthorityDomain.LOGGER.error("[Authority: Domain] Raid layer for Matrix {} dropped (corrupt).", id, ex);
 				}
 			}
+			if (!md.dragonFight().isEmpty()) {
+				try {
+					m.dragonFight = DragonFightSnapshot.fromTag(provider, md.dragonFight());
+				} catch (Exception ex) {
+					AuthorityDomain.LOGGER.error("[Authority: Domain] Dragon-fight layer for Matrix {} dropped (corrupt).", id, ex);
+				}
+			}
 			m.loops = md.loops();
 			m.armId = md.armId();
 			m.pendingLoop = md.pendingLoop(); // a death scheduled pre-crash replays on the next tick after join
@@ -1018,7 +1051,8 @@ public final class SnapshotManager {
 					m.raids != null ? m.raids.toTag(provider) : new CompoundTag(),
 					m.armId,
 					m.pendingLoop,
-					MatrixStore.CURRENT_SCHEMA));
+					MatrixStore.CURRENT_SCHEMA,
+					m.dragonFight != null ? m.dragonFight.toTag(provider) : new CompoundTag()));
 		}
 		// Persist residual burden for players who currently have NO Matrix (cleared / strayed / collapsed) so
 		// the accumulated mental weight survives a relog as the docs promise — written as a burden-only row
@@ -1032,7 +1066,7 @@ public final class SnapshotManager {
 			}
 			list.add(new MatrixStore.MatrixData(id, new CompoundTag(), new CompoundTag(), new CompoundTag(),
 					new CompoundTag(), 0, new CompoundTag(), load, new CompoundTag(), new CompoundTag(), 0L,
-					false, MatrixStore.CURRENT_SCHEMA));
+					false, MatrixStore.CURRENT_SCHEMA, new CompoundTag()));
 		}
 		store.set(list);
 	}

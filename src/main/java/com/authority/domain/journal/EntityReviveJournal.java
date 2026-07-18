@@ -10,6 +10,7 @@ import java.util.UUID;
 import com.authority.domain.AuthorityDomain;
 import com.authority.domain.config.DomainConfig;
 import com.authority.domain.util.EntityRemoval;
+import com.authority.domain.world.DragonFightSnapshot;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -79,6 +80,12 @@ public final class EntityReviveJournal {
 	 */
 	public static void recordDeath(LivingEntity entity, boolean playerCaused) {
 		if (!active || entity instanceof Player) {
+			return;
+		}
+		// The dragon fight is owned by DragonFightSnapshot — never resurrect a killed dragon / arena
+		// crystal here (a generic revive would fight that layer's authoritative rebuild and could
+		// resurrect a dragon an overworld-anchored Matrix never captured).
+		if (DragonFightSnapshot.isFightManaged(entity)) {
 			return;
 		}
 		// A creature that came into being AFTER the Matrix was set (tagged by the SpawnJournal) never

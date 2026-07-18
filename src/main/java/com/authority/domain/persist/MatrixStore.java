@@ -33,7 +33,7 @@ public final class MatrixStore extends SavedData {
 	/** One player's serialized Matrix: the snapshot tags + loop count + mental burden + owning UUID. */
 	public record MatrixData(UUID owner, CompoundTag player, CompoundTag entities, CompoundTag world,
 			CompoundTag journal, int loops, CompoundTag containers, double burden, CompoundTag advancements,
-			CompoundTag raids, long armId, boolean pendingLoop, int schemaVersion) {
+			CompoundTag raids, long armId, boolean pendingLoop, int schemaVersion, CompoundTag dragonFight) {
 		static final Codec<MatrixData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
 				UUIDUtil.STRING_CODEC.fieldOf("owner").forGetter(MatrixData::owner),
 				// "player" stays required: a Matrix with no player anchor is meaningless, so a missing
@@ -56,7 +56,9 @@ public final class MatrixStore extends SavedData {
 				// A loop scheduled by a death veto but not yet run (crash/quit between the veto and the
 				// end-of-tick rewind). Persisted so it replays on relog instead of erasing the death for free.
 				Codec.BOOL.optionalFieldOf("pendingLoop", false).forGetter(MatrixData::pendingLoop),
-				Codec.INT.optionalFieldOf("schemaVersion", 0).forGetter(MatrixData::schemaVersion))
+				Codec.INT.optionalFieldOf("schemaVersion", 0).forGetter(MatrixData::schemaVersion),
+				// The End boss-fight layer; older saves default to an empty (absent) tag.
+				CompoundTag.CODEC.optionalFieldOf("dragonFight", new CompoundTag()).forGetter(MatrixData::dragonFight))
 				.apply(instance, MatrixData::new));
 	}
 

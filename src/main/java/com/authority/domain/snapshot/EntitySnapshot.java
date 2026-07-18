@@ -9,6 +9,7 @@ import java.util.UUID;
 import com.authority.domain.AuthorityDomain;
 import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.util.EntityRemoval;
+import com.authority.domain.world.DragonFightSnapshot;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
@@ -92,7 +93,10 @@ public final class EntitySnapshot {
 		HolderLookup.Provider provider = level.registryAccess();
 
 		List<Entity> inCube = level.getEntitiesOfClass(
-				Entity.class, cube, e -> !(e instanceof Player) && !e.isRemoved());
+				Entity.class, cube,
+				// The dragon fight (dragon + arena crystals) is owned exclusively by DragonFightSnapshot;
+				// capturing it here too would race that layer and re-introduce the duplicate-dragon desync.
+				e -> !(e instanceof Player) && !e.isRemoved() && !DragonFightSnapshot.isFightManaged(e));
 
 		List<SavedEntity> saved = new ArrayList<>();
 		Set<UUID> allSavedUuids = new HashSet<>();
@@ -175,7 +179,10 @@ public final class EntitySnapshot {
 		Set<UUID> toRemove = new HashSet<>();
 		// (a) Non-player entities sitting in the cube now, EXCEPT a saved-stack original we failed to
 		//     rebuild — keep that one rather than delete it with nothing to put back.
-		for (Entity e : level.getEntitiesOfClass(Entity.class, cube, e -> !(e instanceof Player))) {
+		for (Entity e : level.getEntitiesOfClass(Entity.class, cube,
+				// Never discard a dragon / arena crystal here — DragonFightSnapshot owns their rewind (and
+				// removing a dragon that drifted into the cube would make the fight respawn a replacement).
+				e -> !(e instanceof Player) && !DragonFightSnapshot.isFightManaged(e))) {
 			UUID uuid = e.getUUID();
 			boolean saved = allSavedUuids.contains(uuid);
 			// A pre-existing (KNOWN-tagged) entity that was never captured — it sat outside cube+margin at

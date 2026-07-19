@@ -1,11 +1,16 @@
 {
 	"key.authority_domain.set": "Set Matrix",
+	"key.authority_domain.redefine": "Redefine Matrix (move checkpoint)",
 	"key.authority_domain.clear": "Clear Matrix",
 	"key.authority_domain.show": "Show Domain Boundary",
 	"key.authority_domain.read": "Read Nearby Foes",
 
 	"authority_domain.set.flavor": "§5Expand Territory — Matrix Redefinition.",
 	"authority_domain.set.plain": "§dMatrix set",
+	"authority_domain.redefine.flavor": "§5Matrix Redefinition — the checkpoint moves.",
+	"authority_domain.redefine.plain": "§dMatrix moved",
+	"authority_domain.redefine.no_matrix": "§cNo Matrix — §f/matrix set§c to open a Domain",
+	"authority_domain.redefine.outside": "§cOutside your Domain — §f/matrix set§c to anchor here instead",
 	"authority_domain.clear.flavor": "§7The anchor releases.",
 	"authority_domain.clear.plain": "§7Matrix cleared",
 	"authority_domain.show": "§dShowing edge",

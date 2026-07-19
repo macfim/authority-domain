@@ -137,6 +137,20 @@ public final class DomainConfig {
 	public boolean aggressorReliefWhileActive = true;
 	/** Extra burden eased per Aggressor loop while you have respite (0 = just stop climbing; >0 = the mind actively heals). */
 	public double aggressorBurdenEasePerLoop = 0.0;
+	/**
+	 * The canon price of the inversion (Re:Zero Arc 9): the side that holds the initiative is the side that
+	 * does <b>not</b> remember the loops. While your resolve is broken and the foe is paying for the redo,
+	 * your mind rests — and a resting mind learns nothing: {@link #enemyRead} stops ACCRUING. Without this,
+	 * the Aggressor side is pure upside (no toll, no burden, and the edge still compounds), which inverts the
+	 * trade it is supposed to be.
+	 *
+	 * <p>Only accrual stops. Read you already earned stays, keeps working, and then fades at the normal decay
+	 * rate — deliberately NOT a mid-fight power cliff, which in a hardcore world could get you killed the
+	 * instant your burden crossed a threshold. Requires {@link #aggressorReliefWhileActive}: in the harsher
+	 * "you still pay too" mode you already take the full toll, so taking your memory as well would be a
+	 * third punishment with nothing bought for it.
+	 */
+	public boolean aggressorAmnesia = true;
 	/** Canon "ineffective against the already-insane": exempt bosses (Ender Dragon, Wither, Warden, Elder Guardian). */
 	public boolean aggressorImmuneBosses = true;
 	/** Particle/glow/sound feedback as a foe's mind frays and shatters. */

@@ -96,52 +96,118 @@ public final class SnapshotManager {
 
 	/** Anchor the Matrix: snapshot the player + (optionally) entities + time/weather, and ARM the journals. */
 	public void capture(ServerPlayer player) {
+		arm(player, radius, null);
+	}
+
+	/** Outcome of {@link #redefine} — the checkpoint only moves from INSIDE the Domain that holds it. */
+	public enum RedefineResult {
+		/** The checkpoint moved to where you stand; the Domain, its radius and its tally carried over. */
+		OK,
+		/** Nothing to move — no Matrix is armed. */
+		NO_MATRIX,
+		/** You are outside the armed Domain (or in another world): anchoring HERE is a fresh /matrix set. */
+		OUTSIDE
+	}
+
+	/**
+	 * Move the Matrix — the checkpoint — to where the player stands, WITHOUT collapsing the Domain that
+	 * holds it. This is the second half of Aldebaran's two-part activation ("expand the Domain" / "redefine
+	 * the Matrix"): the Domain is opened once, and the checkpoint inside it is re-set as he advances.
+	 *
+	 * <p>The practical difference from {@code /matrix clear} + {@code /matrix set} is that there is never a
+	 * moment where the player is unprotected — the new snapshots are taken and swapped in within this one
+	 * call, so a death cannot land in a gap. The loop tally, the remembered history and the accumulated
+	 * burden all carry over; only the anchored moment changes.
+	 *
+	 * <p>Deliberately refuses from outside the cube: re-anchoring somewhere the current Domain cannot reach
+	 * is a different Domain, which is exactly what {@code /matrix set} is for. Keeping this verb "the same
+	 * Domain, later moment" is what makes it safe to bind to a key and press mid-fight.
+	 */
+	public RedefineResult redefine(ServerPlayer player) {
+		Matrix m = matrices.get(player.getUUID());
+		if (m == null) {
+			return RedefineResult.NO_MATRIX;
+		}
+		if (!isInsideDomain(player, m.player)) {
+			return RedefineResult.OUTSIDE;
+		}
+		// Re-arm at the Domain's OWN radius, not the live default: redefining moves the checkpoint, it does
+		// not re-negotiate the shape of the cube you anchored (a /matrix radius since then applies to the
+		// next fresh set, as it always has).
+		arm(player, m.player.radius, m);
+		return RedefineResult.OK;
+	}
+
+	/**
+	 * Take the layered snapshots and arm the journals at the player's current position.
+	 *
+	 * @param useRadius the Domain half-extent to capture at.
+	 * @param existing  the Matrix to re-anchor IN PLACE (a {@code /matrix redefine}), or null to begin a
+	 *                  fresh one. Re-anchoring in place is what carries the loop tally, the history and the
+	 *                  last-killer over — they are properties of the Domain, not of the moment it points at.
+	 */
+	private void arm(ServerPlayer player, int useRadius, Matrix existing) {
 		UUID id = player.getUUID();
 		ServerLevel level = player.level();
 		MinecraftServer server = level.getServer();
 		DomainConfig cfg = DomainConfig.get();
 
+		// Strip the spawn tags first: at THIS instant nothing has been born after the anchor, so a tag left
+		// by the window that just ended (a re-set, or a redefine) is meaningless. It was already inert — the
+		// sweep matches the current nonce only — but clearing it keeps the durable entity NBT honest, exactly
+		// as /matrix clear does. Must run BEFORE markKnownLoaded, which is what classifies them going forward.
+		SpawnJournal.untagAllLoaded(server);
 		// Durably mark every loaded entity as PRE-DATING this Matrix BEFORE the cube capture, so the
 		// snapshot NBT itself carries the KNOWN tag — a loop-restored entity is then recognized as
 		// pre-existing from the moment it's re-added, with no window in which a chunk cycle could
 		// misclassify it.
 		SpawnJournal.markKnownLoaded(server);
 
-		Matrix m = new Matrix(PlayerSnapshot.capture(player, radius, cfg.entityMargin));
+		// Capture every layer into LOCALS first and only swap them into the Matrix once they have all
+		// returned. This is what keeps a /matrix redefine all-or-nothing: a layer that throws mid-capture
+		// aborts with the previous checkpoint still whole, instead of leaving a Matrix whose anchor has
+		// moved but whose layers still describe the moment it replaced. A local also starts at null, so a
+		// layer whose config was switched off since the last anchor goes AWAY on the swap rather than
+		// lingering and rewinding to a checkpoint that no longer exists.
+		PlayerSnapshot snapshot = PlayerSnapshot.capture(player, useRadius, cfg.entityMargin);
+		EntitySnapshot entities = null;
+		ContainerSnapshot containers = null;
+		WorldStateSnapshot world = null;
+		AdvancementSnapshot advancements = null;
 		if (cfg.rewindEntities) {
 			// Capture a MARGIN beyond the cube too, so a pet/villager/animal that sits just outside the
 			// Domain (tamed, named, bred, traded after the anchor) is still rewound — the leash keeps the
 			// PLAYER inside, but mobs roam freely across the edge.
-			m.entities = EntitySnapshot.capture(level,
-					domainCube(player.blockPosition(), radius).inflate(Math.max(0, cfg.entityMargin)));
+			entities = EntitySnapshot.capture(level,
+					domainCube(player.blockPosition(), useRadius).inflate(Math.max(0, cfg.entityMargin)));
 		}
 		if (cfg.rewindContainers) {
 			// Same margin as entities, so a container straddling the cube edge (a base-edge hopper line /
 			// sorter) is rewound symmetrically with the in-cube source — otherwise a transfer OUT to it
 			// dupes (source refills, destination keeps the moved items).
-			m.containers = ContainerSnapshot.capture(level, player.blockPosition(),
-					radius + Math.max(0, cfg.entityMargin));
+			containers = ContainerSnapshot.capture(level, player.blockPosition(),
+					useRadius + Math.max(0, cfg.entityMargin));
 		}
 		if (cfg.rewindTime || cfg.rewindWeather) {
-			m.world = WorldStateSnapshot.capture(level);
+			world = WorldStateSnapshot.capture(level);
 		}
 		if (cfg.rewindAdvancements) {
-			m.advancements = AdvancementSnapshot.capture(player);
+			advancements = AdvancementSnapshot.capture(player);
 		}
 		// Capture the raid raging near the anchor (or that there is none), so a loop restores the raid
 		// to this moment — anchoring mid-raid means every redo refights it from this wave. Captured
 		// even when rewindRaids is off: the snapshot then just LATCHES "off" (restore no-ops), so a
 		// mid-window config toggle can't stop a pre-anchor raid this anchor never promised to rewind.
-		m.raids = RaidSnapshot.capture(level, player.blockPosition(), radius, cfg.rewindRaids);
+		RaidSnapshot raids = RaidSnapshot.capture(level, player.blockPosition(), useRadius, cfg.rewindRaids);
 		// The End boss fight, latching its own config gate + "is this even the End" — so a mid-fight anchor
 		// refights the dragon from that moment and, above all, the fight stops piling up duplicate dragons.
-		m.dragonFight = DragonFightSnapshot.capture(level, cfg.rewindDragonFight);
-		if (m.dragonFight.degraded()) {
+		DragonFightSnapshot dragonFight = DragonFightSnapshot.capture(level, cfg.rewindDragonFight);
+		if (dragonFight.degraded()) {
 			// The fight resisted encoding (same class of failure RaidSnapshot warns about): a loop will
 			// leave it untouched rather than rewind it. Say so now, in chat, for the same reason.
 			player.sendSystemMessage(Component.translatable("authority_domain.dragonfight.capture_degraded"));
 		}
-		if (m.raids.degraded()) {
+		if (raids.degraded()) {
 			// The raging raid resisted capture (encode failure): a loop will STOP it instead of rewinding
 			// it. Say so NOW — the player anchoring mid-raid is betting the fight on this snapshot, and a
 			// server-log warning alone would let them find out on their first death. CHAT, not actionbar:
@@ -149,7 +215,20 @@ public final class SnapshotManager {
 			// replace an actionbar warning before a single frame rendered it.
 			player.sendSystemMessage(Component.translatable("authority_domain.raid.capture_degraded"));
 		}
-		m.loops = 0; // a fresh anchor starts a fresh loop count
+		// Every layer captured cleanly — commit them. A redefine mutates the EXISTING Matrix, so everything
+		// that isn't a snapshot layer (the loop tally, the remembered history, the last killer feeding the
+		// Aggressor side) carries over untouched: those belong to the Domain, not to the moment it points at.
+		Matrix m = existing != null ? existing : new Matrix(snapshot);
+		m.player = snapshot;
+		m.entities = entities;
+		m.containers = containers;
+		m.world = world;
+		m.advancements = advancements;
+		m.raids = raids;
+		m.dragonFight = dragonFight;
+		if (existing == null) {
+			m.loops = 0; // a fresh anchor starts a fresh loop count
+		}
 		m.armId = nextArmId(); // a fresh, never-reused spawn-prune nonce so a prior Matrix's leaked tags are inert
 		burden.putIfAbsent(id, 0.0); // …but the mental burden carries over — only real time eases it
 
@@ -265,6 +344,28 @@ public final class SnapshotManager {
 
 	public boolean hasMatrix(ServerPlayer player) {
 		return matrices.containsKey(player.getUUID());
+	}
+
+	/**
+	 * True while this player's resolve is BROKEN — the mental burden has climbed past the Aggressor threshold
+	 * with that side armed — so the Domain's initiative has inverted and the next return breaks the foe's mind
+	 * instead of exacting the toll on yours. The state {@code /matrix diagnose} reports, and the state
+	 * {@code aggressorAmnesia} reads to stop Enemy Read accruing while the inversion holds.
+	 *
+	 * <p>Derived purely from live config + the current burden, with NO tracking of its own: it cannot desync
+	 * from what {@code restore()} decides, drift across a relog, or get stuck on. Requires an armed Matrix —
+	 * with no Domain there is no initiative to invert, and residual burden is then just weight you carry.
+	 */
+	public boolean resolveBroken(ServerPlayer player) {
+		DomainConfig cfg = DomainConfig.get();
+		if (!cfg.aggressorSide || !cfg.rewindToll) {
+			return false;
+		}
+		UUID id = player.getUUID();
+		if (!matrices.containsKey(id)) {
+			return false;
+		}
+		return burden.getOrDefault(id, 0.0) >= Math.max(1, cfg.aggressorBurdenThreshold);
 	}
 
 	/**
@@ -791,11 +892,16 @@ public final class SnapshotManager {
 		// toll would invert onto your tormentor instead of you.
 		DomainConfig cfg = DomainConfig.get();
 		if (cfg.aggressorSide && cfg.rewindToll) {
-			boolean turned = load >= Math.max(1, cfg.aggressorBurdenThreshold);
+			boolean turned = resolveBroken(player);
 			sb.append(turned
 					? String.format("\n §5Aggressor §7— resolve broken (§f%.1f§7/§f%d§7): a return now breaks your tormentor's mind",
 							load, cfg.aggressorBurdenThreshold)
 					: String.format("\n §7Aggressor §8— dormant (turns at burden §f%d§8)", cfg.aggressorBurdenThreshold));
+			// The price of holding the initiative: the side that inverts the loop is the side that doesn't
+			// remember it. Surfaced here because it is otherwise invisible — read stops growing silently.
+			if (turned && cfg.aggressorAmnesia && cfg.aggressorReliefWhileActive) {
+				sb.append("\n §8  …and while it holds you learn nothing: Enemy Read stops growing (what you have keeps fading)");
+			}
 		}
 		sb.append("\n §7layers: ")
 				.append(layerTag("entities", m.entities != null)).append(' ')

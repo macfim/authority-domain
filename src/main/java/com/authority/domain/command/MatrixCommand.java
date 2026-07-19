@@ -14,8 +14,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Registers {@code /matrix set|clear|status|show|history|diagnose|read|radius|preset|config}. The
- * Matrix is set by a spoken command (no item), matching Aldebaran's "say a word" activation.
+ * Registers {@code /matrix set|redefine|clear|status|show|history|diagnose|read|radius|preset|config}.
+ * The Matrix is set by a spoken command (no item), matching Aldebaran's "say a word" activation — and
+ * {@code set} / {@code redefine} mirror its two halves: open the Domain, then move the checkpoint inside it.
  */
 public final class MatrixCommand {
 	private MatrixCommand() {
@@ -36,6 +37,29 @@ public final class MatrixCommand {
 							? "authority_domain.set.flavor"
 							: "authority_domain.set.plain"), true);
 					return 1;
+				}))
+				// Move the checkpoint forward without ever standing unprotected — the "Matrix Redefinition"
+				// half of the activation. Refuses from outside the Domain, where anchoring is a fresh set.
+				.then(Commands.literal("redefine").executes(ctx -> {
+					ServerPlayer player = ctx.getSource().getPlayerOrException();
+					return switch (AuthorityDomain.SNAPSHOTS.redefine(player)) {
+						case OK -> {
+							player.sendSystemMessage(Component.translatable(DomainConfig.get().flavorText
+									? "authority_domain.redefine.flavor"
+									: "authority_domain.redefine.plain"), true);
+							yield 1;
+						}
+						case NO_MATRIX -> {
+							player.sendSystemMessage(
+									Component.translatable("authority_domain.redefine.no_matrix"), true);
+							yield 0;
+						}
+						case OUTSIDE -> {
+							player.sendSystemMessage(
+									Component.translatable("authority_domain.redefine.outside"), true);
+							yield 0;
+						}
+					};
 				}))
 				.then(Commands.literal("clear").executes(ctx -> {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
@@ -151,8 +175,10 @@ public final class MatrixCommand {
 				c.denserSpawns = false;
 				c.strongerMobs = false;
 				c.burdenRecoverPerMinute = 3.0;
-				// No pressure means no broken resolve — the Aggressor side stays dormant (it needs the toll anyway).
+				// No pressure means no broken resolve — the Aggressor side stays dormant (it needs the toll
+				// anyway), so its memory price never comes due either.
 				c.aggressorSide = false;
+				c.aggressorAmnesia = false;
 				// Learning is generous and lingers: knowledge fades slowly so a fight stays "solved" a while.
 				c.enemyRead = true;
 				c.enemyReadDecayPerMinute = 3.0;
@@ -171,6 +197,9 @@ public final class MatrixCommand {
 				c.aggressorSide = true;
 				c.aggressorBurdenThreshold = 60;
 				c.aggressorReliefWhileActive = true;
+				// …and it pays the canon price: the side holding the initiative keeps no memory of the
+				// loops, so while it holds, Enemy Read stops growing.
+				c.aggressorAmnesia = true;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 1;
@@ -193,6 +222,7 @@ public final class MatrixCommand {
 				c.aggressorSide = true;
 				c.aggressorBurdenThreshold = 40;
 				c.aggressorReliefWhileActive = true;
+				c.aggressorAmnesia = true;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 3;
@@ -232,6 +262,7 @@ public final class MatrixCommand {
 				case "aggressordecay" -> c.aggressorFractureDecayPerMinute = Math.max(0.0, parseFinite(value));
 				case "aggressorrelief" -> c.aggressorReliefWhileActive = parseBool(value);
 				case "aggressorease" -> c.aggressorBurdenEasePerLoop = Math.max(0.0, parseFinite(value));
+				case "aggressoramnesia" -> c.aggressorAmnesia = parseBool(value);
 				case "aggressorbosses" -> c.aggressorImmuneBosses = parseBool(value);
 				case "aggressorcues" -> c.aggressorCues = parseBool(value);
 				case "dimtravel" -> c.allowDimensionTravel = parseBool(value);
@@ -324,7 +355,9 @@ public final class MatrixCommand {
 				+ "§7 aggressor=§f" + c.aggressorSide + " §7aggressorThreshold=§f" + c.aggressorBurdenThreshold
 				+ " §7aggressorGain=§f" + c.aggressorFracturePerLoop + " §7aggressorShatter=§f" + c.aggressorFractureToShatter
 				+ " §7aggressorDecay=§f" + c.aggressorFractureDecayPerMinute + " §7aggressorRelief=§f" + c.aggressorReliefWhileActive
-				+ " §7aggressorEase=§f" + c.aggressorBurdenEasePerLoop + " §7aggressorBosses=§f" + c.aggressorImmuneBosses
+				+ " §7aggressorEase=§f" + c.aggressorBurdenEasePerLoop
+				+ " §7aggressorAmnesia=§f" + c.aggressorAmnesia
+				+ " §7aggressorBosses=§f" + c.aggressorImmuneBosses
 				+ " §7aggressorCues=§f" + c.aggressorCues + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel
 				+ " §7rewind:§ftime=" + c.rewindTime + "§7,§fweather=" + c.rewindWeather

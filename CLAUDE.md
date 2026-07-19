@@ -159,8 +159,14 @@ key for it in [MatrixCommand](src/main/java/com/authority/domain/command/MatrixC
 
 ### Commands & keybinds
 
-`/matrix set | clear | status | show | radius <8-256> | config [<key> <value>]` — registered in
-`MatrixCommand`. The Matrix is set by a *spoken command*, not an item (matching Aldebaran's activation).
+`/matrix set | redefine | clear | status | show | history | diagnose | read | radius <8-256> |
+preset <easy|lore|hardcore> | config [<key> <value>]` — registered in `MatrixCommand`. The Matrix is set
+by a *spoken command*, not an item (matching Aldebaran's activation). `set` and `redefine` mirror the two
+halves of the canon activation — open the Domain, then move the checkpoint inside it: `redefine` re-anchors
+in place (same cube, same radius, keeping the loop tally / history / burden) with **no unprotected window**,
+and refuses from outside the cube, where anchoring is a fresh `set`. Both route through the private
+`SnapshotManager.arm(player, radius, existingMatrixOrNull)`, which captures every layer into locals and
+swaps them in only once they have all returned, so a throwing layer can never leave a half-moved checkpoint.
 The client ([AuthorityDomainClient](src/main/java/com/authority/domain/client/AuthorityDomainClient.java))
 binds keys that just run the matching `/matrix` command via `connection.sendCommand(...)`: **Set = K**,
 Clear and Show unbound by default. Lang keys for keybinds live in `assets/authority_domain/lang/en_us.json`.
@@ -173,6 +179,17 @@ So a panicked flurry of deaths stacks burden high (heavy Nausea + growing Darkne
 out by calm play stay light. `tollDarknessAfterLoops` is the *burden level* at which Darkness begins.
 This is lore-deliberate (the `rezero-lore-accuracy` memory): the Domain's price is a mental weight that
 accumulates, **not** Subaru's Witch-miasma, and there is **no loop cap**.
+
+Past `aggressorBurdenThreshold` the **Aggressor side** inverts the toll onto the foe (see `DomainConfig`).
+Its canon price is `aggressorAmnesia` (default on): the side holding the initiative is the side that keeps
+**no memory** of the loops, so while the inversion holds, **Enemy Read stops accruing** —
+`EnemyReadManager.award` returns early, gated on `SnapshotManager.resolveBroken(player)`. Only *accrual*
+stops; earned read keeps working and fades at the normal decay rate, deliberately **never** a mid-fight
+power cliff. `resolveBroken` is derived purely from live config + current burden (no state of its own), so
+it cannot desync from what `restore()` decides or drift across a relog. It requires `aggressorRelief-
+WhileActive`: in the harsher "you still pay too" mode you already take the full toll, so also taking the
+memory would buy nothing. Surfaced in `/matrix diagnose` and `/matrix read` — otherwise "my read stopped
+going up" is a silent mystery.
 
 ## Deployment
 

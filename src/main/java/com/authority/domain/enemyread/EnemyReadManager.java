@@ -7,6 +7,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
+import com.authority.domain.AuthorityDomain;
 import com.authority.domain.config.DomainConfig;
 
 import net.minecraft.core.particles.ParticleTypes;
@@ -160,6 +161,9 @@ public final class EnemyReadManager {
 		if (base <= 0.0) {
 			return;
 		}
+		if (amnesiaActive(player)) {
+			return; // the Aggressor side holds the initiative: your mind rests, so it also stops learning
+		}
 		DomainConfig cfg = DomainConfig.get();
 		String key = readKey(mob);
 		double scale = difficultyScale(mob);
@@ -183,6 +187,23 @@ public final class EnemyReadManager {
 			player.sendSystemMessage(
 					Component.translatable("authority_domain.read.tier_up", mob.getName(), after.label()), true);
 		}
+	}
+
+	/**
+	 * The canon price of the Aggressor inversion (Re:Zero Arc 9): the side holding the initiative is the side
+	 * that does NOT remember the loops. While your resolve is broken and the foe is paying for every redo, your
+	 * mind rests — and a resting mind learns nothing, so read stops ACCRUING.
+	 *
+	 * <p>Accrual only. Every edge you already earned keeps working and then fades at the normal decay rate:
+	 * yanking the bonuses the instant a burden threshold is crossed would be a mid-fight power cliff, and in a
+	 * hardcore world that is how a player dies to a mechanic they never saw coming. Gated on
+	 * {@code aggressorReliefWhileActive} because in the harsher "you still pay too" mode you already take the
+	 * full toll — taking the memory as well would buy nothing.
+	 */
+	private static boolean amnesiaActive(ServerPlayer player) {
+		DomainConfig cfg = DomainConfig.get();
+		return cfg.aggressorAmnesia && cfg.aggressorReliefWhileActive
+				&& AuthorityDomain.SNAPSHOTS.resolveBroken(player);
 	}
 
 	// ---- combat edges (called from the damage mixin; must stay cheap + pure) -------------
@@ -438,12 +459,17 @@ public final class EnemyReadManager {
 				engaged.add(m);
 			}
 		}
+		// Say it plainly whenever the inversion is suppressing accrual — otherwise "my read isn't going up"
+		// is a silent mystery, and this report is the one place a player goes to ask that question.
+		String amnesia = amnesiaActive(player)
+				? "\n §5Aggressor §7— your resolve is broken: the loops teach you nothing while it holds."
+				: "";
 		if (engaged.isEmpty()) {
-			return "§dEnemy Read§7: no foes you've read nearby.";
+			return "§dEnemy Read§7: no foes you've read nearby." + amnesia;
 		}
 		engaged.sort(Comparator.comparingDouble((Mob m) -> effectiveRead(readKey(m))).reversed());
 
-		StringBuilder sb = new StringBuilder("§dEnemy Read §7(foes you've read nearby, with tier):");
+		StringBuilder sb = new StringBuilder("§dEnemy Read §7(foes you've read nearby, with tier):" + amnesia);
 		for (Mob m : engaged) {
 			double r = effectiveRead(readKey(m));
 			ReadTier tier = ReadTier.of(r, difficultyScale(m));

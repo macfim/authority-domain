@@ -75,12 +75,24 @@ public final class DomainConfig {
 	// --- The price of the redo (an accumulating MENTAL burden) ---
 	/** Apply the rewind toll: disorientation once the burden mounts, dread later still as it climbs. */
 	public boolean rewindToll = true;
-	/** Burden at which the FIRST toll (disorientation / Nausea) begins — a long grind, not loop one. */
-	public int tollNauseaAfterLoops = 30;
+	/**
+	 * Burden at which the FIRST toll (disorientation / Nausea) begins.
+	 *
+	 * <p>Scaled to canon, not to convenience: Aldebaran endures hundreds of millions of returns, and the
+	 * recoil is what accumulates across all of them — so the toll is a milestone of a world's lifetime, not
+	 * something you meet in an afternoon. With {@link #burdenRecoverPerMinute} at its matching default, burden
+	 * behaves like a slowly-forgetting lifetime death tally rather than a per-session meter.
+	 */
+	public int tollNauseaAfterLoops = 10_000;
 	/** Burden at which the Darkness (dread) begins; it then starts brief and lengthens as it climbs. */
-	public int tollDarknessAfterLoops = 45;
-	/** How fast the mental burden eases in real time (burden units recovered per minute of play). */
-	public double burdenRecoverPerMinute = 1.0;
+	public int tollDarknessAfterLoops = 15_000;
+	/**
+	 * How fast the mental burden eases in real time (burden units recovered per minute of play). Deliberately
+	 * tiny — at the 10k-scale thresholds a per-minute recovery anywhere near the +1.0 a loop adds would make
+	 * the toll mathematically unreachable, and the accumulating weight would be a meter that never fills.
+	 * 0.05/min = 3/hour: the weight fades over days of play, not minutes.
+	 */
+	public double burdenRecoverPerMinute = 0.05;
 	/** Experience levels burned per loop (0 = off). */
 	public int xpTollLevels = 0;
 	/**
@@ -96,7 +108,7 @@ public final class DomainConfig {
 	 * presses harder the more you lean on the Domain; clamped by {@link #tollMaxAmplifier} so it can
 	 * never become unsurvivable.
 	 */
-	public int tollIntensifyEvery = 15;
+	public int tollIntensifyEvery = 5_000;
 	/** Hard ceiling on the toll effect amplifier produced by {@link #tollIntensifyEvery} (0..4). */
 	public int tollMaxAmplifier = 2;
 
@@ -120,7 +132,7 @@ public final class DomainConfig {
 	 * default (the very top of the burden curve): you endure disorientation, then dread, and only when the weight
 	 * is crushing does the Authority bug out and turn on your tormentor.
 	 */
-	public int aggressorBurdenThreshold = 60;
+	public int aggressorBurdenThreshold = 20_000;
 	/** Mind-fracture a foe accrues each loop while the Aggressor side is active. */
 	public double aggressorFracturePerLoop = 1.0;
 	/** Fracture at which a foe's mind shatters for good (it becomes a permanent, incapacitated husk). */
@@ -135,8 +147,19 @@ public final class DomainConfig {
 	 * {@link #aggressorSide} — so an XP-only-toll setup never reaches this respite.)
 	 */
 	public boolean aggressorReliefWhileActive = true;
-	/** Extra burden eased per Aggressor loop while you have respite (0 = just stop climbing; >0 = the mind actively heals). */
-	public double aggressorBurdenEasePerLoop = 0.0;
+	/**
+	 * Extra burden eased per Aggressor loop while you have respite (0 = just stop climbing; >0 = the mind
+	 * actively heals). Non-zero by default because canon has Al <b>looping deliberately to rest</b> — replaying
+	 * a fixed window as often as he needs to smooth his own head out, so a redo is genuinely restorative while
+	 * the inversion is carrying it.
+	 *
+	 * <p>At the default 0.5 against the +1.0 a normal loop adds, a burden sitting right at
+	 * {@link #aggressorBurdenThreshold} will TEETER: an inverted loop eases you just under the line, the next
+	 * loop is paid normally and puts you back over it. That oscillation is intended, not a bug — you hover at
+	 * your breaking point, and (with {@link #aggressorAmnesia} on) you only learn the foe on the loops you
+	 * actually pay for.
+	 */
+	public double aggressorBurdenEasePerLoop = 0.5;
 	/**
 	 * The canon price of the inversion (Re:Zero Arc 9): the side that holds the initiative is the side that
 	 * does <b>not</b> remember the loops. While your resolve is broken and the foe is paying for the redo,
@@ -151,6 +174,21 @@ public final class DomainConfig {
 	 * third punishment with nothing bought for it.
 	 */
 	public boolean aggressorAmnesia = true;
+	/**
+	 * Canon (late Arc 9): a practised Aggressor turns the inversion on <b>several minds at once</b>, in a very
+	 * short span — Rom and the others around him all dropped. So once the killer has taken this loop's toll,
+	 * the same fracture spreads to the other hostiles standing in the fight with it.
+	 *
+	 * <p>Only hostiles ({@code Enemy}) are touched — never a villager, a pet or livestock caught in the blast —
+	 * and every rule the killer answers to still applies to each of them: boss immunity, the shatter threshold,
+	 * the real-time fracture decay. Bounded by {@link #aggressorGroupRadius} and {@link #aggressorGroupMax} so a
+	 * single return can never flatten a whole biome into husks.
+	 */
+	public boolean aggressorGroup = true;
+	/** How far from you (blocks) the inversion spreads to the rest of the fight (0 = killer only). */
+	public int aggressorGroupRadius = 12;
+	/** Most ADDITIONAL foes one return can fracture beyond the killer itself (0 = killer only). */
+	public int aggressorGroupMax = 4;
 	/** Canon "ineffective against the already-insane": exempt bosses (Ender Dragon, Wither, Warden, Elder Guardian). */
 	public boolean aggressorImmuneBosses = true;
 	/** Particle/glow/sound feedback as a foe's mind frays and shatters. */

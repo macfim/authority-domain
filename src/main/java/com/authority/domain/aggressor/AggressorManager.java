@@ -24,6 +24,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -143,25 +144,68 @@ public final class AggressorManager {
 		if (!(e instanceof Mob foe) || !foe.isAlive() || isImmune(foe)) {
 			return false;
 		}
-		String key = killerUuid.toString();
+		fractureOne(player, foe, cfg);
+		// …and, canon late-Arc-9, on through the rest of the fight standing around you.
+		spreadToGroup(player, foe, cfg);
+		return true;
+	}
+
+	/**
+	 * Apply one return's worth of fracture to a single mind — or re-assert the husk if it has already shattered
+	 * (the toll then has nowhere harmful to land, but the inversion still held). The shared body behind both the
+	 * killer and every foe {@link #spreadToGroup} reaches, so a group victim answers to exactly the same shatter
+	 * threshold, tracking cap and decay as the killer does.
+	 */
+	private void fractureOne(ServerPlayer player, Mob foe, DomainConfig cfg) {
+		String key = foe.getUUID().toString();
 		if (broken.contains(key)) {
-			// Already a husk — the toll has nowhere harmful to land. Re-assert the broken state and still grant
-			// the player respite (the inversion held), though a husk can't really be killing you anymore.
 			enforceBroken(foe);
-			return true;
+			return;
 		}
 		double shatterAt = Math.max(0.5, cfg.aggressorFractureToShatter);
 		double now = fracture.getOrDefault(key, 0.0) + Math.max(0.0, cfg.aggressorFracturePerLoop);
 		if (now >= shatterAt) {
 			shatter(player, foe, key);
-		} else {
-			if (!fracture.containsKey(key) && fracture.size() >= MAX_TRACKED_FOES) {
-				evictFaintest();
-			}
-			fracture.put(key, now);
-			manifest(foe, now / shatterAt);
+			return;
 		}
-		return true;
+		if (!fracture.containsKey(key) && fracture.size() >= MAX_TRACKED_FOES) {
+			evictFaintest();
+		}
+		fracture.put(key, now);
+		manifest(foe, now / shatterAt);
+	}
+
+	/**
+	 * Spread the inversion from the killer to the other hostiles in the fight — canon: by late Arc 9 Aldebaran
+	 * turns Aggressor on several minds at once, in a span so short the outside world barely registers it.
+	 *
+	 * <p>Scanned around the PLAYER, who has just been returned to the anchor, so this catches the group as it
+	 * stood at the checkpoint — the fight you keep redoing. Restricted to {@code Enemy} (hostiles): a villager,
+	 * a tamed wolf or a cow standing in the same room is not part of what is tormenting you and must never be
+	 * husked. Bosses stay immune, and the count/radius bounds keep one return from flattening a biome.
+	 */
+	private void spreadToGroup(ServerPlayer player, Mob killer, DomainConfig cfg) {
+		if (!cfg.aggressorGroup) {
+			return;
+		}
+		int max = Math.max(0, cfg.aggressorGroupMax);
+		double radius = Math.max(0, cfg.aggressorGroupRadius);
+		if (max <= 0 || radius <= 0.0) {
+			return;
+		}
+		ServerLevel level = player.level();
+		AABB box = player.getBoundingBox().inflate(radius);
+		int touched = 0;
+		for (Mob mob : level.getEntitiesOfClass(Mob.class, box, Mob::isAlive)) {
+			if (touched >= max) {
+				break;
+			}
+			if (mob == killer || !(mob instanceof Enemy) || isImmune(mob)) {
+				continue;
+			}
+			fractureOne(player, mob, cfg);
+			touched++;
+		}
 	}
 
 	/**

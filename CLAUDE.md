@@ -175,8 +175,16 @@ Clear and Show unbound by default. Lang keys for keybinds live in `assets/author
 
 The rewind toll scales off an **accumulating `burden` double**, *not* the raw loop count. Each loop adds
 `+1.0`; `decayBurden()` (in `tickPersistence`) eases it back toward zero at `burdenRecoverPerMinute` units/min.
-So a panicked flurry of deaths stacks burden high (heavy Nausea + growing Darkness), while deaths spaced
-out by calm play stay light. `tollDarknessAfterLoops` is the *burden level* at which Darkness begins.
+`tollDarknessAfterLoops` is the *burden level* at which Darkness begins.
+
+**The scale is canon-sized, not session-sized** (set 2026-07-19): disorientation at **10,000** burden, dread at
+15,000, the Aggressor flip at 20,000 — Al endures hundreds of millions of returns and the recoil accrues over
+all of them. That only works because `burdenRecoverPerMinute` dropped to **0.05** (3/hour): at the old 1.0/min
+a 10k threshold would be *mathematically unreachable*, since a loop only adds 1.0. Burden is now effectively a
+slowly-forgetting **lifetime death tally** that fades over days, not a per-session meter. If you ever raise the
+thresholds again, **re-check the decay rate in the same breath** — the two are a pair, and a mismatch turns the
+whole toll (and with it the Aggressor side and `aggressorAmnesia`) into dead code with no error to notice.
+`tollIntensifyEvery` is scaled to match (5,000/tier).
 This is lore-deliberate (the `rezero-lore-accuracy` memory): the Domain's price is a mental weight that
 accumulates, **not** Subaru's Witch-miasma, and there is **no loop cap**.
 
@@ -190,6 +198,14 @@ it cannot desync from what `restore()` decides or drift across a relog. It requi
 WhileActive`: in the harsher "you still pay too" mode you already take the full toll, so also taking the
 memory would buy nothing. Surfaced in `/matrix diagnose` and `/matrix read` — otherwise "my read stopped
 going up" is a silent mystery.
+
+Two more canon behaviours ride on that side. `aggressorGroup` spreads the inversion from the killer to the
+other **hostiles** (`Enemy` only — never a villager, pet or cow) standing around you, bounded by
+`aggressorGroupRadius`/`aggressorGroupMax`; late-Arc-9 Al takes several minds at once. And
+`aggressorBurdenEasePerLoop` is now non-zero (canon: he loops *deliberately to rest*), so an inverted redo
+eases the weight. At 0.5 against a normal loop's +1.0 that makes burden **teeter** at the threshold —
+inverted loop dips under, next loop is paid and puts you back over. That oscillation is intended: you hover at
+your breaking point, and with amnesia on you only learn the foe on the loops you actually pay for.
 
 ## Deployment
 

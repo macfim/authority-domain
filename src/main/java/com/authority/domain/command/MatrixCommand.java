@@ -174,7 +174,7 @@ public final class MatrixCommand {
 				c.tollIntensifyEvery = 0;
 				c.denserSpawns = false;
 				c.strongerMobs = false;
-				c.burdenRecoverPerMinute = 3.0;
+				c.burdenRecoverPerMinute = 0.15;
 				// No pressure means no broken resolve — the Aggressor side stays dormant (it needs the toll
 				// anyway), so its memory price never comes due either.
 				c.aggressorSide = false;
@@ -184,22 +184,31 @@ public final class MatrixCommand {
 				c.enemyReadDecayPerMinute = 3.0;
 			}
 			case "lore" -> {
-				// The intended Re:Zero experience: burden accumulates over a long grind of returns —
-				// disorientation only after ~30 loops, dread after ~45 — and the world bites back.
+				// The intended Re:Zero experience: burden accumulates across a world's LIFETIME of returns —
+				// disorientation only around 10,000 deaths, dread at 15,000 — and the world bites back. Canon
+				// scale: Al endures hundreds of millions of iterations, and the recoil is what accrues over all
+				// of them, so the weight forgets in days (0.05/min) rather than minutes.
 				c.rewindToll = true;
-				c.tollNauseaAfterLoops = 30;
-				c.tollDarknessAfterLoops = 45;
-				c.burdenRecoverPerMinute = 1.0;
+				c.tollNauseaAfterLoops = 10_000;
+				c.tollDarknessAfterLoops = 15_000;
+				c.burdenRecoverPerMinute = 0.05;
 				c.xpTollLevels = 0;
-				c.tollIntensifyEvery = 15;
+				c.tollIntensifyEvery = 5_000;
 				c.tollMaxAmplifier = 2;
 				// At the very top of the burden curve (past dread), resolve breaks and the Domain turns on the foe.
 				c.aggressorSide = true;
-				c.aggressorBurdenThreshold = 60;
+				c.aggressorBurdenThreshold = 20_000;
 				c.aggressorReliefWhileActive = true;
 				// …and it pays the canon price: the side holding the initiative keeps no memory of the
 				// loops, so while it holds, Enemy Read stops growing.
 				c.aggressorAmnesia = true;
+				// Canon has Al looping deliberately to REST — an inverted redo actively eases the weight,
+				// leaving you teetering on the breaking point rather than pinned far past it.
+				c.aggressorBurdenEasePerLoop = 1.0;
+				// A practised Aggressor takes several minds at once (late Arc 9).
+				c.aggressorGroup = true;
+				c.aggressorGroupRadius = 12;
+				c.aggressorGroupMax = 4;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 1;
@@ -209,20 +218,24 @@ public final class MatrixCommand {
 				c.enemyReadDecayPerMinute = 6.0;
 			}
 			case "hardcore" -> {
-				// Every death costs and the toll comes sooner — disorientation by ~15 loops, dread by ~25 —
-				// the foes you anchor on punish carelessness, and burden barely eases.
+				// Every death costs and the toll comes sooner — disorientation by ~5,000 deaths, dread by
+				// ~8,000 — the foes you anchor on punish carelessness, and burden barely eases at all.
 				c.rewindToll = true;
-				c.tollNauseaAfterLoops = 15;
-				c.tollDarknessAfterLoops = 25;
-				c.burdenRecoverPerMinute = 0.2;
+				c.tollNauseaAfterLoops = 5_000;
+				c.tollDarknessAfterLoops = 8_000;
+				c.burdenRecoverPerMinute = 0.01;
 				c.xpTollLevels = 2;
-				c.tollIntensifyEvery = 10;
+				c.tollIntensifyEvery = 3_000;
 				c.tollMaxAmplifier = 2;
 				// Relentless pressure breaks resolve sooner — the Aggressor side flips earlier in a hardcore run.
 				c.aggressorSide = true;
-				c.aggressorBurdenThreshold = 40;
+				c.aggressorBurdenThreshold = 13_000;
 				c.aggressorReliefWhileActive = true;
 				c.aggressorAmnesia = true;
+				c.aggressorBurdenEasePerLoop = 0.25; // the respite is stingier here
+				c.aggressorGroup = true;
+				c.aggressorGroupRadius = 12;
+				c.aggressorGroupMax = 4;
 				c.denserSpawns = true;
 				c.strongerMobs = true;
 				c.mobStrength = 3;
@@ -263,6 +276,9 @@ public final class MatrixCommand {
 				case "aggressorrelief" -> c.aggressorReliefWhileActive = parseBool(value);
 				case "aggressorease" -> c.aggressorBurdenEasePerLoop = Math.max(0.0, parseFinite(value));
 				case "aggressoramnesia" -> c.aggressorAmnesia = parseBool(value);
+				case "aggressorgroup" -> c.aggressorGroup = parseBool(value);
+				case "aggressorgroupradius" -> c.aggressorGroupRadius = Math.max(0, Math.min(128, Integer.parseInt(value)));
+				case "aggressorgroupmax" -> c.aggressorGroupMax = Math.max(0, Math.min(64, Integer.parseInt(value)));
 				case "aggressorbosses" -> c.aggressorImmuneBosses = parseBool(value);
 				case "aggressorcues" -> c.aggressorCues = parseBool(value);
 				case "dimtravel" -> c.allowDimensionTravel = parseBool(value);
@@ -357,6 +373,9 @@ public final class MatrixCommand {
 				+ " §7aggressorDecay=§f" + c.aggressorFractureDecayPerMinute + " §7aggressorRelief=§f" + c.aggressorReliefWhileActive
 				+ " §7aggressorEase=§f" + c.aggressorBurdenEasePerLoop
 				+ " §7aggressorAmnesia=§f" + c.aggressorAmnesia
+				+ " §7aggressorGroup=§f" + c.aggressorGroup
+				+ " §7aggressorGroupRadius=§f" + c.aggressorGroupRadius
+				+ " §7aggressorGroupMax=§f" + c.aggressorGroupMax
 				+ " §7aggressorBosses=§f" + c.aggressorImmuneBosses
 				+ " §7aggressorCues=§f" + c.aggressorCues + "\n"
 				+ "§7 dimTravel=§f" + c.allowDimensionTravel

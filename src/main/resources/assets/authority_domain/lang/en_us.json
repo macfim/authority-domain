@@ -3,7 +3,6 @@
 	"key.authority_domain.redefine": "Redefine Matrix (move checkpoint)",
 	"key.authority_domain.clear": "Clear Matrix",
 	"key.authority_domain.show": "Show Domain Boundary",
-	"key.authority_domain.read": "Read Nearby Foes",
 
 	"authority_domain.set.flavor": "§5Expand Territory — Matrix Redefinition.",
 	"authority_domain.set.plain": "§dMatrix set",

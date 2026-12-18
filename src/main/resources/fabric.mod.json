@@ -8,7 +8,9 @@
 		"Jassem Boughattas"
 	],
 	"contact": {
-		"email": "boughattasjassem@outlook.com"
+		"homepage": "https://github.com/macfim/authority-domain",
+		"sources": "https://github.com/macfim/authority-domain",
+		"issues": "https://github.com/macfim/authority-domain/issues"
 	},
 	"license": "MIT",
 	"environment": "*",

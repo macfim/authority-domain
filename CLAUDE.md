@@ -213,7 +213,18 @@ your breaking point.
 
 The built jar is copied into the user's real install at
 `C:\Users\bough\AppData\Roaming\.minecraft\mods\` under a dedicated **"Authority + Performance"** Fabric
-launcher profile (shares existing worlds). **Keep the artifact version string `0.1.0`** — the jar filename
-must stay identical on redeploy or Fabric crashes on a duplicate mod-id. Updating in-game = `gradlew build`
-then overwrite the jar. See the `domain-mod-deployment` memory for the full mod/resource-pack set and the
-detail that downloading *external* mod jars into the real `.minecraft` is permission-gated (ask first).
+launcher profile (shares existing worlds). Updating in-game = `gradlew build` then `.\tools\deploy.ps1`
+(run with `powershell -ExecutionPolicy Bypass -File tools\deploy.ps1` if scripts are blocked). The script
+**deletes every older `authority-domain-*.jar` first** — two jars with the same mod id make Fabric crash —
+so the version string is free to change; it fails loudly if the game still holds the jar open. See the
+`domain-mod-deployment` memory for the mod/resource-pack set and the detail that downloading *external* mod
+jars into the real `.minecraft` is permission-gated (ask first).
+
+## Releases
+
+Public releases go out from GitHub Actions (`.github/workflows/release.yml`) when a `v<version>` tag is
+pushed. Checklist: bump `mod_version` in `gradle.properties`, add a `## [<version>]` section to
+`CHANGELOG.md`, commit, push, then `git tag v<version> && git push origin v<version>`. The workflow fails if
+the tag and `mod_version` differ or the changelog section is missing. Versions `0.x` publish as beta /
+pre-release. Modrinth upload runs only once the repo has the `MODRINTH_ID` variable and `MODRINTH_TOKEN`
+secret. `build.yml` builds every push to `main` and every PR.

@@ -1,0 +1,81 @@
+name: Release
+
+# Push a tag like v0.1.0 to build the mod and publish it.
+# The tag must match mod_version in gradle.properties, and CHANGELOG.md must have a "## [0.1.0]" section.
+# Versions below 1.0 are published as beta / pre-release.
+#
+# Modrinth upload is skipped until both are set in the repo settings:
+#   - variable MODRINTH_ID  (the project ID from the Modrinth project page)
+#   - secret   MODRINTH_TOKEN (a Modrinth personal access token with "Create versions" scope)
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Read version info
+        id: info
+        run: |
+          version=$(grep '^mod_version=' gradle.properties | cut -d= -f2)
+          mc=$(grep '^minecraft_version=' gradle.properties | cut -d= -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match mod_version=$version in gradle.properties"
+            exit 1
+          fi
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            /^## \[/ && on { exit }
+            on { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section"
+            exit 1
+          fi
+          case "$version" in 0.*) type=beta ;; *) type=release ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "mc=$mc" >> "$GITHUB_OUTPUT"
+          echo "type=$type" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: ./gradlew build
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          if [ "${{ steps.info.outputs.type }}" = "beta" ]; then flags="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" build/libs/authority-domain-${{ steps.info.outputs.version }}.jar \
+            --title "Authority: Domain ${{ steps.info.outputs.version }}" \
+            --notes-file release-notes.md $flags
+
+      - name: Publish to Modrinth
+        if: ${{ vars.MODRINTH_ID != '' }}
+        uses: Kir-Antipov/mc-publish@v3.3
+        with:
+          modrinth-id: ${{ vars.MODRINTH_ID }}
+          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          files: build/libs/authority-domain-${{ steps.info.outputs.version }}.jar
+          name: Authority: Domain ${{ steps.info.outputs.version }}
+          version: ${{ steps.info.outputs.version }}
+          version-type: ${{ steps.info.outputs.type }}
+          changelog-file: release-notes.md
+          loaders: fabric
+          game-versions: ${{ steps.info.outputs.mc }}
+          dependencies: fabric-api(required)
+          java: 25

@@ -71,7 +71,7 @@ jobs:
           modrinth-id: ${{ vars.MODRINTH_ID }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
           files: build/libs/authority-domain-${{ steps.info.outputs.version }}.jar
-          name: Authority: Domain ${{ steps.info.outputs.version }}
+          name: "Authority: Domain ${{ steps.info.outputs.version }}"
           version: ${{ steps.info.outputs.version }}
           version-type: ${{ steps.info.outputs.type }}
           changelog-file: release-notes.md

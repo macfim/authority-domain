@@ -117,7 +117,7 @@ public final class DomainConfig {
 	 * Master switch for the canon "Aggressor" side of the Authority (Re:Zero Arc 9): when your mental burden
 	 * climbs past {@link #aggressorBurdenThreshold} — broken resolve — the loop's toll INVERTS onto the foe that
 	 * keeps forcing it. That creature accrues mind-fracture each loop instead of you taking the toll, until its
-	 * mind shatters and it is left a vacant, permanently-incapacitated husk. The dark mirror of Enemy Read.
+	 * mind shatters and it is left a vacant, permanently-incapacitated husk.
 	 *
 	 * <p>Requires {@link #rewindToll}: the accumulating burden is this side's fuel (burden only accrues while
 	 * the mental toll is on), so with the toll off resolve never breaks and the side never arms. Switching this
@@ -156,24 +156,9 @@ public final class DomainConfig {
 	 * <p>At the default 0.5 against the +1.0 a normal loop adds, a burden sitting right at
 	 * {@link #aggressorBurdenThreshold} will TEETER: an inverted loop eases you just under the line, the next
 	 * loop is paid normally and puts you back over it. That oscillation is intended, not a bug — you hover at
-	 * your breaking point, and (with {@link #aggressorAmnesia} on) you only learn the foe on the loops you
-	 * actually pay for.
+	 * your breaking point.
 	 */
 	public double aggressorBurdenEasePerLoop = 0.5;
-	/**
-	 * The canon price of the inversion (Re:Zero Arc 9): the side that holds the initiative is the side that
-	 * does <b>not</b> remember the loops. While your resolve is broken and the foe is paying for the redo,
-	 * your mind rests — and a resting mind learns nothing: {@link #enemyRead} stops ACCRUING. Without this,
-	 * the Aggressor side is pure upside (no toll, no burden, and the edge still compounds), which inverts the
-	 * trade it is supposed to be.
-	 *
-	 * <p>Only accrual stops. Read you already earned stays, keeps working, and then fades at the normal decay
-	 * rate — deliberately NOT a mid-fight power cliff, which in a hardcore world could get you killed the
-	 * instant your burden crossed a threshold. Requires {@link #aggressorReliefWhileActive}: in the harsher
-	 * "you still pay too" mode you already take the full toll, so taking your memory as well would be a
-	 * third punishment with nothing bought for it.
-	 */
-	public boolean aggressorAmnesia = true;
 	/**
 	 * Canon (late Arc 9): a practised Aggressor turns the inversion on <b>several minds at once</b>, in a very
 	 * short span — Rom and the others around him all dropped. So once the killer has taken this loop's toll,
@@ -193,61 +178,6 @@ public final class DomainConfig {
 	public boolean aggressorImmuneBosses = true;
 	/** Particle/glow/sound feedback as a foe's mind frays and shatters. */
 	public boolean aggressorCues = true;
-
-	// --- A harder world: more mobs to fight (the loop refights whatever you anchor on) ---
-	/** Spawn extra hostiles near you in dark spots as you explore, so dangerous groups actually form. */
-	public boolean denserSpawns = true;
-	/** Stop adding hostiles once this many are already near you. */
-	public int denserSpawnsMax = 12;
-	/** Include creepers among the extra spawns — off by default so they can't surprise-crater your base. */
-	public boolean denserSpawnsCreepers = false;
-
-	// --- The Domain sharpens the fight you anchor on ---
-	/** Empower hostiles inside an armed Domain (Strength + Speed + extra health). */
-	public boolean strongerMobs = true;
-	/** Strength of that empowerment as a tier (1 = I … 5); 0 disables it. */
-	public int mobStrength = 1;
-
-	// --- Enemy Read: the loop hands you the edge to crack an unwinnable fight ---
-	/**
-	 * Master switch for "Enemy Read" — knowledge of an INDIVIDUAL foe (keyed by UUID) that grows as you
-	 * fight (and especially as you DIE to) that specific creature, climbing a tier ladder that unlocks
-	 * telegraphs, then damage/resistance, then weak-point bursts + interrupts. The faithful translation of
-	 * Aldebaran memorising his enemies — the edge applies only against that foe and SURVIVES its death (a
-	 * death you then undo by looping revives that same foe with its read intact); it fades only by real-time
-	 * decay once you stop engaging it.
-	 */
-	public boolean enemyRead = true;
-	/** Read gained each time you strike a studied foe (small — striking is cheap study). */
-	public double enemyReadGainHit = 0.4;
-	/** Read gained each time you weather a blow from a foe ("you saw it coming"). */
-	public double enemyReadGainSurvive = 1.0;
-	/** Read gained when a foe kills you and the Domain loops you back — the biggest teacher (0 = off). */
-	public double enemyReadGainDeath = 5.0;
-	/** Diminishing-returns softness: gains shrink as current read approaches this (0 = no taper). */
-	public double enemyReadSoftCap = 16.0;
-	/** How fast a foe's read fades in real time (units/min) when you stop engaging that individual. */
-	public double enemyReadDecayPerMinute = 6.0;
-	/** Effective read at which a foe becomes Observed (attack telegraphs unlock). */
-	public double enemyReadObservedAt = 4.0;
-	/** Effective read at which a foe becomes Studied (damage bonus + resistance + threat priority). */
-	public double enemyReadStudiedAt = 12.0;
-	/** Effective read at which a foe becomes Mastered (weak-point bursts + interrupts). */
-	public double enemyReadMasteredAt = 28.0;
-	/** Max bonus damage you deal to a fully-read foe, as a fraction (0.0 = off; 1.0 = up to +100%). */
-	public double enemyReadDamageBonusMax = 1.0;
-	/** Max damage reduction you take from a fully-read foe, as a fraction (0.0 = off; capped at 0.95). */
-	public double enemyReadResistMax = 0.5;
-	/** Extra damage fraction when you strike a Mastered foe mid-windup (weak point; 0.0 = off). */
-	public double enemyReadWeakPointBonus = 1.0;
-	/** At Mastered, your hit interrupts a foe's attack (stops its drink/draw/use). */
-	public boolean enemyReadInterrupt = true;
-	/** Glow a read foe a beat before it attacks (the telegraph), from Observed up. */
-	public boolean enemyReadTelegraph = true;
-	/** In a mixed group, glow + mark the single most dangerous studied foe (the priority threat). */
-	public boolean enemyReadThreatGlow = true;
-	/** How far (blocks) to scan for foes to telegraph / read (also the /matrix read range). */
-	public int enemyReadScanRange = 24;
 
 	// --- The revive journal (creatures killed away from the cube still return on a loop) ---
 	/** Only revive creatures whose death YOU caused — keeps lure-and-kill, ignores passive mob farms. */

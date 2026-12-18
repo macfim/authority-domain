@@ -159,7 +159,7 @@ key for it in [MatrixCommand](src/main/java/com/authority/domain/command/MatrixC
 
 ### Commands & keybinds
 
-`/matrix set | redefine | clear | status | show | history | diagnose | read | radius <8-256> |
+`/matrix set | redefine | clear | status | show | history | diagnose | radius <8-256> |
 preset <easy|lore|hardcore> | config [<key> <value>]` — registered in `MatrixCommand`. The Matrix is set
 by a *spoken command*, not an item (matching Aldebaran's activation). `set` and `redefine` mirror the two
 halves of the canon activation — open the Domain, then move the checkpoint inside it: `redefine` re-anchors
@@ -170,6 +170,14 @@ swaps them in only once they have all returned, so a throwing layer can never le
 The client ([AuthorityDomainClient](src/main/java/com/authority/domain/client/AuthorityDomainClient.java))
 binds keys that just run the matching `/matrix` command via `connection.sendCommand(...)`: **Set = K**,
 Clear and Show unbound by default. Lang keys for keybinds live in `assets/authority_domain/lang/en_us.json`.
+
+## Scope — what this mod is NOT
+
+The mod covers **only** the Domain time-loop: anchor a Matrix, die inside the Domain, the world rewinds
+(plus the canon mental toll and Aggressor side that ride on the loop). Removed 2026-12-18 as out of scope —
+do **not** re-add without the user asking: world-difficulty tweaks (denser spawns, stronger/empowered mobs),
+the *Enemy Read* combat-buff system (and its `aggressorAmnesia` hook), the German lang-pack tool, and the
+personal modpack docs (now in `Documents/authority-modpack-notes/`).
 
 ## The mental burden (toll model)
 
@@ -183,21 +191,15 @@ all of them. That only works because `burdenRecoverPerMinute` dropped to **0.05*
 a 10k threshold would be *mathematically unreachable*, since a loop only adds 1.0. Burden is now effectively a
 slowly-forgetting **lifetime death tally** that fades over days, not a per-session meter. If you ever raise the
 thresholds again, **re-check the decay rate in the same breath** — the two are a pair, and a mismatch turns the
-whole toll (and with it the Aggressor side and `aggressorAmnesia`) into dead code with no error to notice.
+whole toll (and with it the Aggressor side) into dead code with no error to notice.
 `tollIntensifyEvery` is scaled to match (5,000/tier).
 This is lore-deliberate (the `rezero-lore-accuracy` memory): the Domain's price is a mental weight that
 accumulates, **not** Subaru's Witch-miasma, and there is **no loop cap**.
 
 Past `aggressorBurdenThreshold` the **Aggressor side** inverts the toll onto the foe (see `DomainConfig`).
-Its canon price is `aggressorAmnesia` (default on): the side holding the initiative is the side that keeps
-**no memory** of the loops, so while the inversion holds, **Enemy Read stops accruing** —
-`EnemyReadManager.award` returns early, gated on `SnapshotManager.resolveBroken(player)`. Only *accrual*
-stops; earned read keeps working and fades at the normal decay rate, deliberately **never** a mid-fight
-power cliff. `resolveBroken` is derived purely from live config + current burden (no state of its own), so
-it cannot desync from what `restore()` decides or drift across a relog. It requires `aggressorRelief-
-WhileActive`: in the harsher "you still pay too" mode you already take the full toll, so also taking the
-memory would buy nothing. Surfaced in `/matrix diagnose` and `/matrix read` — otherwise "my read stopped
-going up" is a silent mystery.
+`SnapshotManager.resolveBroken(player)` reports whether the inversion holds; it is derived purely from live
+config + current burden (no state of its own), so it cannot desync from what `restore()` decides or drift
+across a relog. Surfaced in `/matrix diagnose`.
 
 Two more canon behaviours ride on that side. `aggressorGroup` spreads the inversion from the killer to the
 other **hostiles** (`Enemy` only — never a villager, pet or cow) standing around you, bounded by
@@ -205,7 +207,7 @@ other **hostiles** (`Enemy` only — never a villager, pet or cow) standing arou
 `aggressorBurdenEasePerLoop` is now non-zero (canon: he loops *deliberately to rest*), so an inverted redo
 eases the weight. At 0.5 against a normal loop's +1.0 that makes burden **teeter** at the threshold —
 inverted loop dips under, next loop is paid and puts you back over. That oscillation is intended: you hover at
-your breaking point, and with amnesia on you only learn the foe on the loops you actually pay for.
+your breaking point.
 
 ## Deployment
 

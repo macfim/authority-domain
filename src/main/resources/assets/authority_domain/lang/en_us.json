@@ -17,7 +17,6 @@
 	"authority_domain.no_matrix": "§cNo Matrix",
 	"authority_domain.radius": "§dRadius §f%s",
 	"authority_domain.loops": "§5Loop §f%1$s §8· §7Burden §f%2$s",
-	"authority_domain.read.tier_up": "§dRead↑ §f%1$s §7→ %2$s",
 	"authority_domain.aggressor.shatter": "§5%1$s's mind shatters — only a hollow husk remains.",
 	"subtitles.authority_domain.rewind": "The world rewinds",
 

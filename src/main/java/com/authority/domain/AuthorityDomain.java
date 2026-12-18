@@ -4,8 +4,6 @@ import com.authority.domain.aggressor.AggressorManager;
 import com.authority.domain.aggressor.AggressorStore;
 import com.authority.domain.command.MatrixCommand;
 import com.authority.domain.config.DomainConfig;
-import com.authority.domain.enemyread.EnemyReadManager;
-import com.authority.domain.enemyread.EnemyReadStore;
 import com.authority.domain.journal.EntityReviveJournal;
 import com.authority.domain.journal.SpawnJournal;
 import com.authority.domain.persist.MatrixStore;
@@ -21,8 +19,6 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.OwnableEntity;
 import net.minecraft.world.entity.player.Player;
 
@@ -37,16 +33,8 @@ public class AuthorityDomain implements ModInitializer {
 	public static final SnapshotManager SNAPSHOTS = new SnapshotManager();
 
 	/**
-	 * Tracks "Enemy Read" — per-individual-foe knowledge (keyed by entity UUID, not mob type) that grows
-	 * across loops and grants combat edges against that specific creature. Static so the damage mixin, the
-	 * combat events, the tick loop and the command all share it.
-	 */
-	public static final EnemyReadManager ENEMY_READ = new EnemyReadManager();
-
-	/**
 	 * The canon "Aggressor" side of the Authority: when burden breaks your resolve, the loop's toll inverts onto
-	 * the foe's mind (per-foe fracture, surviving the rewind, until it shatters into a vacant husk). The dark
-	 * mirror of {@link #ENEMY_READ}. Static so the death hook, the loop restore, and the tick loop all share it.
+	 * the foe's mind (per-foe fracture, surviving the rewind, until it shatters into a vacant husk). Static so the death hook, the loop restore, and the tick loop all share it.
 	 */
 	public static final AggressorManager AGGRESSOR = new AggressorManager();
 
@@ -70,14 +58,6 @@ public class AuthorityDomain implements ModInitializer {
 				if (SNAPSHOTS.shouldLoop(player)) {
 					// Remember what killed us, to whisper it back on the next life.
 					SNAPSHOTS.rememberDeath(player, damageSource);
-					// Each death teaches: the foe that just killed you grants the biggest chunk of read,
-					// so the very loops that punish you are the ones that hand you the edge to win.
-					if (DomainConfig.get().enemyRead) {
-						Entity killer = damageSource.getEntity();
-						if (killer instanceof LivingEntity foe && !(killer instanceof Player)) {
-							ENEMY_READ.onDeathTo(player, foe);
-						}
-					}
 					player.setHealth(player.getMaxHealth());
 					SNAPSHOTS.markPendingLoop(player);
 					return false;
@@ -103,31 +83,6 @@ public class AuthorityDomain implements ModInitializer {
 			}
 		});
 
-		// Enemy Read — accrue knowledge of a foe whenever you trade blows with it. Independent of any
-		// Matrix (you keep what you learn), so it runs off the raw combat events, not the journals.
-		// Dealing damage to a foe (and the mastered interrupt/weak-point cues) + weathering a foe's blow.
-		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, damageSource, baseDamage, dealt, blocked) -> {
-			if (!DomainConfig.get().enemyRead) {
-				return;
-			}
-			Entity responsible = damageSource.getEntity();
-			if (entity instanceof ServerPlayer victim) {
-				// The player took a hit: credit read to the foe responsible (the shooter for projectiles).
-				if (responsible instanceof LivingEntity foe && !(responsible instanceof Player)) {
-					ENEMY_READ.onTookHit(victim, foe);
-				}
-			} else if (responsible instanceof ServerPlayer attacker && entity instanceof Mob foe) {
-				// The player struck a foe: credit read + fire the mastered strike edges (interrupt/cue).
-				ENEMY_READ.onDealtDamage(attacker, foe);
-			}
-		});
-
-		// NB: we deliberately do NOT drop a foe's read when it dies. Inside the Domain a death you then
-		// undo by looping revives that foe with the SAME UUID, and its hard-won read must survive the
-		// rewind (the creature that keeps killing you should get HARDER to face, never reset). A foe
-		// killed for good is harmless — its UUID never returns, so the stale entry is never consulted and
-		// simply fades out via decay (with a size cap in EnemyReadManager as a backstop if decay is off).
-
 		// While armed, CLASSIFY every entity arriving in the world. The spawn TAGGING itself happens in
 		// ServerLevelAddEntityMixin (the addFreshEntity spawn path — the provable "born after the anchor"
 		// signal), which runs before this event fires; so an arrival still untagged here came by a
@@ -152,8 +107,6 @@ public class AuthorityDomain implements ModInitializer {
 					} else {
 						SNAPSHOTS.tickBoundary(player);
 						if (!published) {
-							SNAPSHOTS.tickDenserSpawns(player); // harder world, runs with or without a Matrix
-							ENEMY_READ.tick(player); // telegraphs + threat priority; runs with or without a Matrix
 						}
 						// Husk maintenance is WORLD-state correctness, not a per-player feature: a shattered
 						// mind is permanent, so it must stay a husk even while the world is opened to LAN
@@ -167,7 +120,6 @@ public class AuthorityDomain implements ModInitializer {
 				}
 			}
 			SNAPSHOTS.tickPersistence(server);
-			ENEMY_READ.tickPersistence(server); // decay the fast read + periodic save
 			AGGRESSOR.tickPersistence(server); // decay foe fracture + periodic save (shattered minds never recover)
 		});
 
@@ -175,9 +127,6 @@ public class AuthorityDomain implements ModInitializer {
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			MatrixStore store = server.overworld().getDataStorage().computeIfAbsent(MatrixStore.TYPE);
 			SNAPSHOTS.bindStore(store, server.registryAccess());
-			// Enemy Read lives in its own SavedData so it can never disturb the Matrix store's codec.
-			EnemyReadStore readStore = server.overworld().getDataStorage().computeIfAbsent(EnemyReadStore.TYPE);
-			ENEMY_READ.bind(readStore);
 			// The Aggressor side likewise lives in its own SavedData (foe fracture + shattered minds).
 			AggressorStore aggStore = server.overworld().getDataStorage().computeIfAbsent(AggressorStore.TYPE);
 			AGGRESSOR.bind(aggStore);
@@ -188,7 +137,6 @@ public class AuthorityDomain implements ModInitializer {
 				SNAPSHOTS.onPlayerJoin(server, handler.player));
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
 			SNAPSHOTS.flush(server.registryAccess());
-			ENEMY_READ.flush();
 			AGGRESSOR.flush();
 		});
 	}

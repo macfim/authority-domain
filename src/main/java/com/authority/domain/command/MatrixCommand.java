@@ -14,7 +14,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 /**
- * Registers {@code /matrix set|redefine|clear|status|show|history|diagnose|read|radius|preset|config}.
+ * Registers {@code /matrix set|redefine|clear|status|show|history|diagnose|radius|preset|config}.
  * The Matrix is set by a spoken command (no item), matching Aldebaran's "say a word" activation — and
  * {@code set} / {@code redefine} mirror its two halves: open the Domain, then move the checkpoint inside it.
  */
@@ -87,13 +87,6 @@ public final class MatrixCommand {
 					ServerPlayer player = ctx.getSource().getPlayerOrException();
 					ctx.getSource().sendSuccess(
 							() -> Component.literal(AuthorityDomain.SNAPSHOTS.diagnose(player)),
-							false);
-					return 1;
-				}))
-				.then(Commands.literal("read").executes(ctx -> {
-					ServerPlayer player = ctx.getSource().getPlayerOrException();
-					ctx.getSource().sendSuccess(
-							() -> Component.literal(AuthorityDomain.ENEMY_READ.report(player)),
 							false);
 					return 1;
 				}))
@@ -172,20 +165,14 @@ public final class MatrixCommand {
 				c.rewindToll = false;
 				c.xpTollLevels = 0;
 				c.tollIntensifyEvery = 0;
-				c.denserSpawns = false;
-				c.strongerMobs = false;
 				c.burdenRecoverPerMinute = 0.15;
 				// No pressure means no broken resolve — the Aggressor side stays dormant (it needs the toll
-				// anyway), so its memory price never comes due either.
+				// anyway).
 				c.aggressorSide = false;
-				c.aggressorAmnesia = false;
-				// Learning is generous and lingers: knowledge fades slowly so a fight stays "solved" a while.
-				c.enemyRead = true;
-				c.enemyReadDecayPerMinute = 3.0;
 			}
 			case "lore" -> {
 				// The intended Re:Zero experience: burden accumulates across a world's LIFETIME of returns —
-				// disorientation only around 10,000 deaths, dread at 15,000 — and the world bites back. Canon
+				// disorientation only around 10,000 deaths, dread at 15,000. Canon
 				// scale: Al endures hundreds of millions of iterations, and the recoil is what accrues over all
 				// of them, so the weight forgets in days (0.05/min) rather than minutes.
 				c.rewindToll = true;
@@ -199,9 +186,6 @@ public final class MatrixCommand {
 				c.aggressorSide = true;
 				c.aggressorBurdenThreshold = 20_000;
 				c.aggressorReliefWhileActive = true;
-				// …and it pays the canon price: the side holding the initiative keeps no memory of the
-				// loops, so while it holds, Enemy Read stops growing.
-				c.aggressorAmnesia = true;
 				// Canon has Al looping deliberately to REST — an inverted redo actively eases the weight,
 				// leaving you teetering on the breaking point rather than pinned far past it.
 				c.aggressorBurdenEasePerLoop = 1.0;
@@ -209,17 +193,11 @@ public final class MatrixCommand {
 				c.aggressorGroup = true;
 				c.aggressorGroupRadius = 12;
 				c.aggressorGroupMax = 4;
-				c.denserSpawns = true;
-				c.strongerMobs = true;
-				c.mobStrength = 1;
 				c.boundaryWarnDistance = 8;
-				// The Authority learns the foe across loops — the intended "the loop makes me win" arc.
-				c.enemyRead = true;
-				c.enemyReadDecayPerMinute = 6.0;
 			}
 			case "hardcore" -> {
 				// Every death costs and the toll comes sooner — disorientation by ~5,000 deaths, dread by
-				// ~8,000 — the foes you anchor on punish carelessness, and burden barely eases at all.
+				// ~8,000 — and burden barely eases at all.
 				c.rewindToll = true;
 				c.tollNauseaAfterLoops = 5_000;
 				c.tollDarknessAfterLoops = 8_000;
@@ -231,18 +209,11 @@ public final class MatrixCommand {
 				c.aggressorSide = true;
 				c.aggressorBurdenThreshold = 13_000;
 				c.aggressorReliefWhileActive = true;
-				c.aggressorAmnesia = true;
 				c.aggressorBurdenEasePerLoop = 0.25; // the respite is stingier here
 				c.aggressorGroup = true;
 				c.aggressorGroupRadius = 12;
 				c.aggressorGroupMax = 4;
-				c.denserSpawns = true;
-				c.strongerMobs = true;
-				c.mobStrength = 3;
 				c.boundaryWarnDistance = 4;
-				// Knowledge is still your lifeline, but it's harder-won and fades faster between fights.
-				c.enemyRead = true;
-				c.enemyReadDecayPerMinute = 9.0;
 			}
 			default -> {
 				src.sendFailure(Component.translatable("authority_domain.preset.unknown", name));
@@ -275,7 +246,6 @@ public final class MatrixCommand {
 				case "aggressordecay" -> c.aggressorFractureDecayPerMinute = Math.max(0.0, parseFinite(value));
 				case "aggressorrelief" -> c.aggressorReliefWhileActive = parseBool(value);
 				case "aggressorease" -> c.aggressorBurdenEasePerLoop = Math.max(0.0, parseFinite(value));
-				case "aggressoramnesia" -> c.aggressorAmnesia = parseBool(value);
 				case "aggressorgroup" -> c.aggressorGroup = parseBool(value);
 				case "aggressorgroupradius" -> c.aggressorGroupRadius = Math.max(0, Math.min(128, Integer.parseInt(value)));
 				case "aggressorgroupmax" -> c.aggressorGroupMax = Math.max(0, Math.min(64, Integer.parseInt(value)));
@@ -321,27 +291,6 @@ public final class MatrixCommand {
 				case "rewinddragonfight" -> c.rewindDragonFight = parseBool(value);
 				case "prunespawned" -> c.pruneSpawnedEntities = parseBool(value);
 				case "pruneprotectedspawns" -> c.pruneProtectedSpawns = parseBool(value);
-				case "denserspawns" -> c.denserSpawns = parseBool(value);
-				case "maxmobs" -> c.denserSpawnsMax = Math.max(0, Math.min(100, Integer.parseInt(value)));
-				case "allowcreepers" -> c.denserSpawnsCreepers = parseBool(value);
-				case "strongermobs" -> c.strongerMobs = parseBool(value);
-				case "mobstrength" -> c.mobStrength = Math.max(0, Math.min(5, Integer.parseInt(value)));
-				case "enemyread" -> c.enemyRead = parseBool(value);
-				case "readgainhit" -> c.enemyReadGainHit = Math.max(0.0, parseFinite(value));
-				case "readgainsurvive" -> c.enemyReadGainSurvive = Math.max(0.0, parseFinite(value));
-				case "readgaindeath" -> c.enemyReadGainDeath = Math.max(0.0, parseFinite(value));
-				case "readsoftcap" -> c.enemyReadSoftCap = Math.max(0.0, parseFinite(value));
-				case "readdecay" -> c.enemyReadDecayPerMinute = Math.max(0.0, parseFinite(value));
-				case "readobservedat" -> c.enemyReadObservedAt = Math.max(0.0, parseFinite(value));
-				case "readstudiedat" -> c.enemyReadStudiedAt = Math.max(0.0, parseFinite(value));
-				case "readmasteredat" -> c.enemyReadMasteredAt = Math.max(0.0, parseFinite(value));
-				case "readdamagebonus" -> c.enemyReadDamageBonusMax = Math.max(0.0, parseFinite(value));
-				case "readresist" -> c.enemyReadResistMax = Math.max(0.0, Math.min(0.95, parseFinite(value)));
-				case "readweakpoint" -> c.enemyReadWeakPointBonus = Math.max(0.0, parseFinite(value));
-				case "readinterrupt" -> c.enemyReadInterrupt = parseBool(value);
-				case "readtelegraph" -> c.enemyReadTelegraph = parseBool(value);
-				case "readthreatglow" -> c.enemyReadThreatGlow = parseBool(value);
-				case "readscanrange" -> c.enemyReadScanRange = Math.max(4, Math.min(128, Integer.parseInt(value)));
 				case "radius" -> {
 					c.defaultRadius = Math.max(8, Math.min(256, Integer.parseInt(value)));
 					AuthorityDomain.SNAPSHOTS.setRadius(c.defaultRadius);
@@ -372,7 +321,6 @@ public final class MatrixCommand {
 				+ " §7aggressorGain=§f" + c.aggressorFracturePerLoop + " §7aggressorShatter=§f" + c.aggressorFractureToShatter
 				+ " §7aggressorDecay=§f" + c.aggressorFractureDecayPerMinute + " §7aggressorRelief=§f" + c.aggressorReliefWhileActive
 				+ " §7aggressorEase=§f" + c.aggressorBurdenEasePerLoop
-				+ " §7aggressorAmnesia=§f" + c.aggressorAmnesia
 				+ " §7aggressorGroup=§f" + c.aggressorGroup
 				+ " §7aggressorGroupRadius=§f" + c.aggressorGroupRadius
 				+ " §7aggressorGroupMax=§f" + c.aggressorGroupMax
@@ -404,20 +352,7 @@ public final class MatrixCommand {
 				+ " §7pruneSpawned=§f" + c.pruneSpawnedEntities
 				+ " §7pruneProtectedSpawns=§f" + c.pruneProtectedSpawns
 				+ " §7playerExtras=§f" + c.rewindPlayerExtras + " §7wardenWarning=§f" + c.rewindWardenWarning
-				+ " §7enchantSeed=§f" + c.rewindEnchantmentSeed + "\n"
-				+ "§7 denserSpawns=§f" + c.denserSpawns + " §7maxMobs=§f" + c.denserSpawnsMax
-				+ " §7allowCreepers=§f" + c.denserSpawnsCreepers
-				+ " §7strongerMobs=§f" + c.strongerMobs + " §7mobStrength=§f" + c.mobStrength + "\n"
-				+ "§7 enemyRead=§f" + c.enemyRead
-				+ " §7readGain(hit/survive/death)=§f" + c.enemyReadGainHit + "/" + c.enemyReadGainSurvive
-				+ "/" + c.enemyReadGainDeath
-				+ " §7readSoftCap=§f" + c.enemyReadSoftCap + " §7readDecay=§f" + c.enemyReadDecayPerMinute + "\n"
-				+ "§7 readTiers(observed/studied/mastered)=§f" + c.enemyReadObservedAt + "/" + c.enemyReadStudiedAt
-				+ "/" + c.enemyReadMasteredAt + "\n"
-				+ "§7 readDamageBonus=§f" + c.enemyReadDamageBonusMax + " §7readResist=§f" + c.enemyReadResistMax
-				+ " §7readWeakPoint=§f" + c.enemyReadWeakPointBonus + " §7readInterrupt=§f" + c.enemyReadInterrupt
-				+ " §7readTelegraph=§f" + c.enemyReadTelegraph + " §7readThreatGlow=§f" + c.enemyReadThreatGlow
-				+ " §7readScanRange=§f" + c.enemyReadScanRange;
+				+ " §7enchantSeed=§f" + c.rewindEnchantmentSeed;
 		src.sendSuccess(() -> Component.literal(msg), false);
 		return 1;
 	}

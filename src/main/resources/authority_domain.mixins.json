@@ -6,7 +6,6 @@
 		"EnderDragonFightAccessor",
 		"FoodDataAccessor",
 		"LevelSetBlockMixin",
-		"LivingEntityDamageMixin",
 		"PlayerEnchantmentSeedAccessor",
 		"RaidsAccessor",
 		"ServerLevelAddEntityMixin"

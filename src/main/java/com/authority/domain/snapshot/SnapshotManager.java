@@ -44,8 +44,8 @@ import net.minecraft.world.phys.AABB;
  *
  * <p>All per-Matrix state lives in one {@link Matrix} object per player (a single {@code Map<UUID,
  * Matrix>}). The accumulating {@code burden} is the one exception, kept in its own map because it
- * outlives the Matrix (only real time eases it). Boundary visuals and mob difficulty are stateless,
- * delegated to {@link DomainRenderer} / {@link WorldDifficulty}.
+ * outlives the Matrix (only real time eases it). Boundary visuals are stateless,
+ * delegated to {@link DomainRenderer}.
  */
 public final class SnapshotManager {
 	/** Built-in default Domain radius (the leash half-extent); overridden by config + /matrix radius. */
@@ -349,8 +349,7 @@ public final class SnapshotManager {
 	/**
 	 * True while this player's resolve is BROKEN — the mental burden has climbed past the Aggressor threshold
 	 * with that side armed — so the Domain's initiative has inverted and the next return breaks the foe's mind
-	 * instead of exacting the toll on yours. The state {@code /matrix diagnose} reports, and the state
-	 * {@code aggressorAmnesia} reads to stop Enemy Read accruing while the inversion holds.
+	 * instead of exacting the toll on yours. The state {@code /matrix diagnose} reports.
 	 *
 	 * <p>Derived purely from live config + the current burden, with NO tracking of its own: it cannot desync
 	 * from what {@code restore()} decides, drift across a relog, or get stuck on. Requires an armed Matrix —
@@ -399,7 +398,7 @@ public final class SnapshotManager {
 
 	/**
 	 * Every tick: enforce the leash (stray too far in the anchor dimension → collapse), render the
-	 * boundary as you near the edge, drive /matrix show, empower the foes you anchored on, and surface a
+	 * boundary as you near the edge, drive /matrix show, and surface a
 	 * full-journal warning.
 	 */
 	public void tickBoundary(ServerPlayer player) {
@@ -439,12 +438,6 @@ public final class SnapshotManager {
 			m.showTicks--;
 		}
 
-		// Inside an armed Domain, the foes you anchored on are empowered — the Domain sharpens your fight.
-		if (sameDim) {
-			WorldDifficulty.empowerDomainMobs(player, domainCube(
-					BlockPos.containing(snap.x, snap.y, snap.z), snap.radius), cfg);
-		}
-
 		// The change-log is full. Fail CLOSED if configured — collapse the Matrix so a death is unambiguously
 		// unprotected rather than silently HALF-protected (only the first cap-many changes would rewind);
 		// otherwise just warn in-game (and keep looping with degraded block rewind).
@@ -458,11 +451,6 @@ public final class SnapshotManager {
 				player.sendSystemMessage(Component.translatable("authority_domain.journal_full"), true);
 			}
 		}
-	}
-
-	/** Delegate the harder-world spawns; runs with or without a Matrix. */
-	public void tickDenserSpawns(ServerPlayer player) {
-		WorldDifficulty.tickDenserSpawns(player);
 	}
 
 	/** Begin a ~5s render of the full Domain outline. Returns false if there's no Matrix to reveal. */
@@ -897,11 +885,6 @@ public final class SnapshotManager {
 					? String.format("\n §5Aggressor §7— resolve broken (§f%.1f§7/§f%d§7): a return now breaks your tormentor's mind",
 							load, cfg.aggressorBurdenThreshold)
 					: String.format("\n §7Aggressor §8— dormant (turns at burden §f%d§8)", cfg.aggressorBurdenThreshold));
-			// The price of holding the initiative: the side that inverts the loop is the side that doesn't
-			// remember it. Surfaced here because it is otherwise invisible — read stops growing silently.
-			if (turned && cfg.aggressorAmnesia && cfg.aggressorReliefWhileActive) {
-				sb.append("\n §8  …and while it holds you learn nothing: Enemy Read stops growing (what you have keeps fading)");
-			}
 		}
 		sb.append("\n §7layers: ")
 				.append(layerTag("entities", m.entities != null)).append(' ')

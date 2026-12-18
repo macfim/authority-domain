@@ -28,10 +28,9 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.phys.AABB;
 
 /**
- * "Aggressor of the Domain" — the dark mirror of Enemy Read, and the faithful translation of Aldebaran's
+ * "Aggressor of the Domain" — the faithful translation of Aldebaran's
  * canon <i>Aggressor</i> side (Re:Zero Arc 9): a "bug" born of broken resolve in which the loop's initiative
- * inverts onto the foe. Where Enemy Read is the edge YOU earn against a tormentor, the Aggressor side is the
- * ruin the tormentor suffers — when your mental burden climbs past the breaking point, the mind that keeps
+ * inverts onto the foe. The Aggressor side is the ruin the tormentor suffers — when your mental burden climbs past the breaking point, the mind that keeps
  * forcing you to redo takes the toll <em>instead of yours</em>.
  *
  * <p>It accrues <b>fracture</b> per individual foe (keyed by entity UUID, so it tracks the exact creature that
@@ -46,7 +45,7 @@ import net.minecraft.world.phys.AABB;
  * <p>Canon "ineffective against the already-insane" (Echidna, Petra withstood it) is modelled by exempting
  * bosses ({@link #isImmune}) — minds beyond a fracture to break.
  *
- * <p><b>Threading:</b> like {@code SnapshotManager} / {@code EnemyReadManager}, every method runs on the
+ * <p><b>Threading:</b> like {@code SnapshotManager}, every method runs on the
  * server thread (the death hook, the loop restore, and the tick loop are all server-side), so the plain
  * {@link HashMap}/{@link LinkedHashSet} need no synchronisation.
  */
@@ -56,6 +55,8 @@ public final class AggressorManager {
 	private static final int MAX_TRACKED_FOES = 256;
 	/** Most shattered husks remembered — broken minds never decay, so cap the set as a runaway backstop. */
 	private static final int MAX_BROKEN = 256;
+	/** How far (blocks) around the player shattered husks are kept still (or released when the side is off). */
+	private static final int HUSK_SCAN_RANGE = 24;
 
 	/** Worsening mind-fracture per foe, keyed by UUID; decays over time (a foe you disengage from recovers). */
 	private final Map<String, Double> fracture = new HashMap<>();
@@ -103,8 +104,7 @@ public final class AggressorManager {
 		if (fracture.isEmpty()) {
 			return;
 		}
-		// Respect the master switch: disabling the Aggressor side should FREEZE progress, not silently erode it
-		// (mirrors how Enemy Read's decay respects its own flag).
+		// Respect the master switch: disabling the Aggressor side should FREEZE progress, not silently erode it.
 		if (!DomainConfig.get().aggressorSide) {
 			return;
 		}
@@ -330,8 +330,7 @@ public final class AggressorManager {
 		// record frozen, so re-enabling the side re-asserts their ruin.
 		boolean dormant = !cfg.aggressorSide;
 		ServerLevel level = player.level();
-		double range = Math.max(4, cfg.enemyReadScanRange); // shares Enemy Read's "foe scan range" knob
-		AABB box = player.getBoundingBox().inflate(range);
+		AABB box = player.getBoundingBox().inflate(HUSK_SCAN_RANGE);
 		for (Mob mob : level.getEntitiesOfClass(Mob.class, box, Mob::isAlive)) {
 			if (!broken.contains(mob.getUUID().toString())) {
 				continue;
